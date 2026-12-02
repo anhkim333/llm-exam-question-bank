@@ -1,7 +1,13 @@
 .venv/
 venv/
-.env
 __pycache__/
-*.pyc
+*.py[cod]
 .pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.env
 .vscode/
+.idea/
+Thumbs.db
+.DS_Store
+~$*.xlsx
