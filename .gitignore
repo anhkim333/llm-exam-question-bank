@@ -4,7 +4,7 @@ __pycache__/
 *.py[cod]
 .pytest_cache/
 .ruff_cache/
-.mypy_cache/
+.mypy_cache/git status
 .env
 .vscode/
 .idea/

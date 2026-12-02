@@ -1,7 +1,5 @@
--- 1. extension pgvector .
 CREATE EXTENSION IF NOT EXISTS vector;
 
--- 2. nhóm bảng cấu trúc học thuật .
 CREATE TABLE mon_hoc (
     ma_mon_hoc  VARCHAR(20)  PRIMARY KEY,
     ten_mon_hoc VARCHAR(100) NOT NULL,
@@ -21,7 +19,6 @@ CREATE TABLE muc_do_bloom (
     mo_ta      VARCHAR(250)
 );
 
--- 3. nhóm bảng ngân hàng câu hỏi .
 CREATE TABLE cau_hoi (
     ma_cau_hoi      BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     ma_chuong       INT          NOT NULL REFERENCES chuong(ma_chuong),
@@ -39,11 +36,9 @@ CREATE UNIQUE INDEX uq_cau_hoi_ma_bam
     ON cau_hoi (ma_bam)
     WHERE trang_thai = TRUE;
 
-
 CREATE INDEX idx_cau_hoi_vector
     ON cau_hoi USING hnsw (vector_noi_dung vector_cosine_ops);
 
--- 4. Đề thi và câu hỏi .
 CREATE TABLE de_thi (
     ma_de_thi         VARCHAR(30)  PRIMARY KEY,
     ma_mon_hoc        VARCHAR(20)  NOT NULL REFERENCES mon_hoc(ma_mon_hoc),
@@ -61,8 +56,6 @@ CREATE TABLE chi_tiet_de_thi (
     PRIMARY KEY (ma_de_thi, ma_cau_hoi)
 );
 
-
--- 5. lịch sử kiểm tra trùng .
 CREATE TABLE lich_su_kiem_tra_trung (
     ma_lich_su         BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     ma_cau_hoi_goc     BIGINT       REFERENCES cau_hoi(ma_cau_hoi),
@@ -73,8 +66,6 @@ CREATE TABLE lich_su_kiem_tra_trung (
     ngay_kiem_tra      TIMESTAMPTZ  NOT NULL DEFAULT now()
 );
 
-
--- 6. dữ liệu mẫu .
 INSERT INTO muc_do_bloom (ma_muc_do, ten_muc_do, mo_ta) VALUES
     (1, 'Nhận biết',     'Ghi nhớ, nhắc lại khái niệm và định nghĩa cơ bản'),
     (2, 'Thông hiểu',    'Giải thích, so sánh, diễn đạt lại bằng lời của mình'),
