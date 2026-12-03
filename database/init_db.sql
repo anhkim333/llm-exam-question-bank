@@ -48,14 +48,6 @@ CREATE TABLE de_thi (
     ngay_tao          TIMESTAMPTZ  NOT NULL DEFAULT now()
 );
 
-CREATE TABLE chi_tiet_de_thi (
-    ma_de_thi  VARCHAR(30) NOT NULL REFERENCES de_thi(ma_de_thi) ON DELETE CASCADE,
-    ma_cau_hoi BIGINT      NOT NULL REFERENCES cau_hoi(ma_cau_hoi),
-    thu_tu     INT         NOT NULL,
-    diem       NUMERIC(5,2),
-    PRIMARY KEY (ma_de_thi, ma_cau_hoi)
-);
-
 CREATE TABLE lich_su_kiem_tra_trung (
     ma_lich_su         BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     ma_cau_hoi_goc     BIGINT       REFERENCES cau_hoi(ma_cau_hoi),
@@ -71,12 +63,3 @@ INSERT INTO muc_do_bloom (ma_muc_do, ten_muc_do, mo_ta) VALUES
     (2, 'Thông hiểu',    'Giải thích, so sánh, diễn đạt lại bằng lời của mình'),
     (3, 'Vận dụng',      'Áp dụng kiến thức để giải quyết bài toán cụ thể'),
     (4, 'Vận dụng cao',  'Phân tích, tổng hợp, tối ưu hóa tình huống phức tạp');
-
-INSERT INTO mon_hoc (ma_mon_hoc, ten_mon_hoc, mo_ta) VALUES
-    ('INT1234', 'Cấu trúc dữ liệu và Giải thuật', 'Môn học về cấu trúc dữ liệu và phân tích thuật toán'),
-    ('INT1332', 'Cơ sở dữ liệu',                  'Môn học về mô hình quan hệ, SQL và chuẩn hóa dữ liệu');
-
-INSERT INTO chuong (ma_mon_hoc, ten_chuong, thu_tu) VALUES
-    ('INT1234', 'Chương 1: Ngăn xếp và Hàng đợi',        1),
-    ('INT1234', 'Chương 2: Thuật toán sắp xếp và tìm kiếm', 2),
-    ('INT1332', 'Chương 1: Mô hình quan hệ và SQL cơ bản', 1);
