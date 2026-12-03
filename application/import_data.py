@@ -1,8 +1,6 @@
 from __future__ import annotations
-
 from pathlib import Path
 from typing import Any
-
 from application.clean import clean_question
 from application.reader import (
     DUONG_DAN_MAC_DINH,
