@@ -1,0 +1,353 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="description" content="Workspace nhập liệu và kiểm tra trùng lặp câu hỏi cho UNETI Question Bank AI." />
+  <title>QUESTION BANK — Nhập liệu</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <a class="skip-link" href="#main-content">Bỏ qua điều hướng</a>
+
+  <header class="app-header">
+    <div class="header-inner">
+      <a class="brand" href="./index.html" aria-label="UNETI Question Bank AI, trang Nhập liệu">
+        <span class="brand-mark" aria-hidden="true">
+          <svg viewBox="0 0 36 36" role="img" focusable="false">
+            <path d="M7 7.5h22v21H7z" fill="none" stroke="currentColor" stroke-width="2"/>
+            <path d="M11 12h14M11 17h14M11 22h8" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+            <path d="m24.5 23.5 2.5 2.5-4.5 4.5-2.8.3.3-2.8z" fill="currentColor"/>
+          </svg>
+        </span>
+        <span class="brand-copy">
+          <strong>UNETI</strong>
+          <span>Question Bank AI</span>
+        </span>
+      </a>
+
+      <nav class="module-nav" aria-label="Module">
+        <button class="module-tab is-active" type="button" data-module="input">Nhập liệu</button>
+        <button class="module-tab is-disabled" type="button" disabled>Tìm kiếm <span>Sắp ra mắt</span></button>
+        <button class="module-tab is-disabled" type="button" disabled>Sinh đề thi <span>Sắp ra mắt</span></button>
+      </nav>
+
+      <div class="header-tools">
+        <!-- Combobox chọn học phần tự thiết kế -->
+        <div class="course-combobox" id="course-combobox">
+          <button
+            class="course-trigger"
+            id="course-trigger"
+            type="button"
+            aria-haspopup="listbox"
+            aria-expanded="false"
+            aria-controls="course-popover"
+          >
+            <span class="course-badge" id="course-trigger-code">—</span>
+            <span class="course-trigger-name" id="course-trigger-name">Chưa chọn học phần</span>
+            <svg class="course-chevron" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+              <path d="M5 7.5L10 12.5L15 7.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+            </svg>
+          </button>
+
+          <div class="course-popover is-hidden" id="course-popover" role="dialog" aria-label="Chọn học phần">
+            <div class="course-search-wrap">
+              <svg class="course-search-icon" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+                <circle cx="9" cy="9" r="5.5" stroke="currentColor" stroke-width="1.7"/>
+                <path d="M13.5 13.5L17 17" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/>
+              </svg>
+              <input
+                id="course-search"
+                class="course-search-input"
+                type="text"
+                placeholder="Tìm mã hoặc tên học phần..."
+                autocomplete="off"
+              />
+            </div>
+
+            <div class="course-list" id="course-list" role="listbox" aria-label="Danh sách học phần"></div>
+
+            <div class="course-popover-footer">
+              <button class="course-add-btn" id="open-add-course" type="button">
+                <span aria-hidden="true">＋</span>
+                <span>Thêm học phần mới</span>
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <span class="question-count" id="question-count">0 câu</span>
+        <span class="connection-status is-offline" id="connection-status">
+          <span class="status-dot"></span>
+          <span id="connection-label">Chưa kết nối API</span>
+        </span>
+      </div>
+    </div>
+  </header>
+
+  <main id="main-content" class="workspace-shell">
+    <section class="workspace-column input-column" aria-labelledby="input-title">
+      <div class="section-heading">
+        <div>
+          <p class="eyebrow">MODULE 01 / STS</p>
+          <h1 id="input-title">Nhập liệu câu hỏi</h1>
+        </div>
+        <span class="section-meta">Kiểm tra trước khi lưu</span>
+      </div>
+
+      <div class="panel input-panel">
+        <div class="source-tabs" role="tablist" aria-label="Nguồn dữ liệu">
+          <button class="source-tab is-active" id="manual-tab" type="button" role="tab" aria-selected="true" aria-controls="manual-pane" data-source="manual">Nhập thủ công</button>
+          <button class="source-tab" id="import-tab" type="button" role="tab" aria-selected="false" aria-controls="import-pane" data-source="import">Import Excel / Word</button>
+        </div>
+
+        <!-- TAB 1: NHẬP THỦ CÔNG -->
+        <div class="source-pane" id="manual-pane" role="tabpanel" aria-labelledby="manual-tab">
+          <div class="field-group">
+            <div class="field-label-row">
+              <label class="field-label" for="question-type">Loại câu hỏi</label>
+              <span class="field-help">Chọn một loại để mở đúng biểu mẫu</span>
+            </div>
+            <div class="segmented-control" id="question-type" role="radiogroup" aria-label="Loại câu hỏi">
+              <button class="segment is-active" type="button" role="radio" aria-checked="true" data-type="MCQ">Trắc nghiệm <span>(MCQ)</span></button>
+              <button class="segment" type="button" role="radio" aria-checked="false" data-type="ESSAY">Tự luận <span>(ESSAY)</span></button>
+            </div>
+          </div>
+
+          <div class="field-group question-field">
+            <div class="field-label-row">
+              <label class="field-label" for="question-content">Nội dung câu hỏi <span class="required">*</span></label>
+              <span class="char-count" id="question-counter">0 / 2.000</span>
+            </div>
+            <textarea id="question-content" class="textarea question-textarea" maxlength="2000" rows="5" placeholder="Nhập câu hỏi cần đưa vào ngân hàng... Bạn có thể dùng code, ký hiệu toán hoặc xuống dòng."></textarea>
+            <p class="field-help">Nội dung sẽ được dùng để đối chiếu với các câu hỏi đã có trong kho.</p>
+          </div>
+
+          <div class="field-group answer-group" id="mcq-answer-group">
+            <div class="field-label-row">
+              <span class="field-label">Đáp án <span class="required">*</span></span>
+              <span class="field-help">Chọn đáp án đúng ở bên trái</span>
+            </div>
+            <div class="answer-grid" id="answer-grid">
+              <div class="answer-field"><input class="answer-radio" type="radio" name="correct-answer" value="A" aria-label="Chọn đáp án A" checked /><span class="answer-letter">A</span><input class="input answer-input" data-answer="A" type="text" placeholder="Phương án A" /></div>
+              <div class="answer-field"><input class="answer-radio" type="radio" name="correct-answer" value="B" aria-label="Chọn đáp án B" /><span class="answer-letter">B</span><input class="input answer-input" data-answer="B" type="text" placeholder="Phương án B" /></div>
+              <div class="answer-field"><input class="answer-radio" type="radio" name="correct-answer" value="C" aria-label="Chọn đáp án C" /><span class="answer-letter">C</span><input class="input answer-input" data-answer="C" type="text" placeholder="Phương án C" /></div>
+              <div class="answer-field"><input class="answer-radio" type="radio" name="correct-answer" value="D" aria-label="Chọn đáp án D" /><span class="answer-letter">D</span><input class="input answer-input" data-answer="D" type="text" placeholder="Phương án D" /></div>
+            </div>
+          </div>
+
+          <div class="field-group answer-group is-hidden" id="essay-answer-group">
+            <div class="field-label-row">
+              <label class="field-label" for="essay-guidance">Gợi ý đáp án / Hướng dẫn chấm</label>
+              <span class="optional-label">Tùy chọn</span>
+            </div>
+            <textarea id="essay-guidance" class="textarea" rows="4" placeholder="Gợi ý các ý chính, thang điểm hoặc tiêu chí chấm..."></textarea>
+          </div>
+
+          <div class="field-group classification-group">
+            <div class="field-label-row">
+              <span class="field-label">Phân loại học thuật</span>
+              <span class="field-help">Dùng chung theo học phần đã chọn</span>
+            </div>
+            <div class="classification-grid">
+              <label class="field-label small-label" for="chapter-input">
+                <span class="label-text">Chương / Chủ đề <span class="required">*</span></span>
+                <input
+                  id="chapter-input"
+                  class="input"
+                  type="text"
+                  list="chapter-suggestions"
+                  placeholder="Nhập số hoặc tên chương..."
+                  autocomplete="off"
+                />
+              </label>
+
+              <label class="field-label small-label" for="bloom-select">
+                <span class="label-text">Mức độ Bloom <span class="required">*</span></span>
+                <select id="bloom-select" class="select">
+                  <option value="">Chọn mức Bloom</option>
+                  <option value="1">1 - Nhận biết</option>
+                  <option value="2">2 - Thông hiểu</option>
+                  <option value="3">3 - Vận dụng</option>
+                  <option value="4">4 - Vận dụng cao</option>
+                </select>
+              </label>
+
+              <label class="field-label small-label" for="clo-select">
+                <span class="label-text">Chuẩn đầu ra - CLO</span>
+                <select id="clo-select" class="select">
+                  <option value="">Không chọn</option>
+                  <option value="CLO1">CLO1</option>
+                  <option value="CLO2">CLO2</option>
+                  <option value="CLO3">CLO3</option>
+                  <option value="CLO4">CLO4</option>
+                </select>
+              </label>
+            </div>
+          </div>
+
+          <div class="form-actions">
+            <button class="button button-quiet" id="clear-draft" type="button">Xóa nháp</button>
+            <div class="action-cluster">
+              <button class="button button-outline" id="check-duplicate" type="button">
+                <svg class="btn-svg" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+                  <circle cx="9" cy="9" r="5.5" stroke="currentColor" stroke-width="1.8"/>
+                  <path d="M13.5 13.5L17 17" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
+                </svg>
+                <span>Kiểm tra trùng lặp</span>
+              </button>
+              <button class="button button-primary" id="add-question" type="button">Thêm vào ngân hàng <span aria-hidden="true">→</span></button>
+            </div>
+          </div>
+        </div>
+
+        <!-- TAB 2: IMPORT EXCEL / WORD -->
+        <div class="source-pane is-hidden" id="import-pane" role="tabpanel" aria-labelledby="import-tab">
+          <div class="dropzone" id="dropzone" tabindex="0" role="button" aria-label="Chọn hoặc kéo thả file Excel hoặc Word">
+            <input id="file-input" type="file" accept=".xlsx,.docx" hidden />
+            <span class="dropzone-icon" aria-hidden="true">↑</span>
+            <strong>Kéo thả file vào đây</strong>
+            <span>hoặc <button class="inline-button" id="browse-file" type="button">chọn từ máy tính</button></span>
+            <span class="dropzone-note">Hỗ trợ .xlsx và .docx · Không nhận .xlsm hoặc .doc</span>
+          </div>
+
+          <div class="default-settings">
+            <div class="field-label-row">
+              <span class="field-label">Giá trị mặc định</span>
+              <span class="field-help">Áp dụng cho câu bị thiếu cột trong file</span>
+            </div>
+            <div class="classification-grid import-default-grid">
+              <label class="field-label small-label" for="default-chapter">
+                <span class="label-text">Chương mặc định</span>
+                <input
+                  id="default-chapter"
+                  class="input"
+                  type="text"
+                  list="chapter-suggestions"
+                  placeholder="Nhập chương mặc định..."
+                  autocomplete="off"
+                />
+              </label>
+
+              <label class="field-label small-label" for="default-bloom">
+                <span class="label-text">Bloom mặc định</span>
+                <select id="default-bloom" class="select">
+                  <option value="">Không đặt mặc định</option>
+                  <option value="1">1 - Nhận biết</option>
+                  <option value="2" selected>2 - Thông hiểu</option>
+                  <option value="3">3 - Vận dụng</option>
+                  <option value="4">4 - Vận dụng cao</option>
+                </select>
+              </label>
+
+              <label class="field-label small-label" for="default-clo">
+                <span class="label-text">CLO mặc định</span>
+                <select id="default-clo" class="select">
+                  <option value="">Không chọn</option>
+                  <option value="CLO1">CLO1</option>
+                  <option value="CLO2">CLO2</option>
+                  <option value="CLO3">CLO3</option>
+                  <option value="CLO4">CLO4</option>
+                </select>
+              </label>
+            </div>
+          </div>
+
+          <div class="import-actions">
+            <span id="selected-file" class="selected-file">Chưa chọn file</span>
+            <button class="button button-primary" id="read-import" type="button">Đọc &amp; kiểm tra file <span aria-hidden="true">→</span></button>
+          </div>
+
+          <div class="import-preview is-hidden" id="import-preview">
+            <div class="preview-header">
+              <div>
+                <p class="eyebrow">XEM TRƯỚC</p>
+                <h2>Danh sách câu hỏi trong file</h2>
+              </div>
+              <span class="preview-total" id="preview-total">0 câu</span>
+            </div>
+            <div class="preview-summary" id="preview-summary"></div>
+            <div class="filter-bar" id="import-filters" role="tablist" aria-label="Lọc trạng thái import"></div>
+            <div class="table-wrap">
+              <table class="import-table">
+                <thead>
+                  <tr>
+                    <th scope="col"><span class="sr-only">Chọn</span></th>
+                    <th scope="col">STT</th>
+                    <th scope="col">Nội dung tóm tắt</th>
+                    <th scope="col">Loại</th>
+                    <th scope="col">Phân loại</th>
+                    <th scope="col">STS</th>
+                  </tr>
+                </thead>
+                <tbody id="import-table-body"></tbody>
+              </table>
+            </div>
+            <div class="table-actions">
+              <button class="button button-quiet" id="select-new" type="button">Chọn tất cả câu MỚI</button>
+              <button class="button button-primary" id="save-import" type="button">Lưu các câu đã chọn vào kho <span aria-hidden="true">→</span></button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- CỘT PHẢI: BẢNG KIỂM TRA TRÙNG LẶP -->
+    <aside class="workspace-column sts-column" aria-labelledby="sts-title">
+      <div class="sts-panel panel" id="sts-panel">
+        <div class="sts-header">
+          <div>
+            <p class="eyebrow">REAL-TIME CHECK</p>
+            <h2 id="sts-title">Kiểm tra trùng lặp</h2>
+          </div>
+        </div>
+        <div class="sts-content" id="sts-content"></div>
+      </div>
+    </aside>
+  </main>
+
+  <!-- Gợi ý chương dùng chung cho cả 2 tab -->
+  <datalist id="chapter-suggestions"></datalist>
+
+  <!-- Modal thêm học phần mới -->
+  <div class="modal-backdrop is-hidden" id="add-course-modal" role="dialog" aria-modal="true" aria-labelledby="add-course-title">
+    <div class="modal-card">
+      <div class="modal-header">
+        <div>
+          <p class="eyebrow">DANH MỤC HỌC PHẦN</p>
+          <h2 id="add-course-title">Thêm học phần mới</h2>
+        </div>
+        <button class="modal-close" id="close-add-course" type="button" aria-label="Đóng hộp thoại">×</button>
+      </div>
+
+      <form class="modal-body" id="add-course-form">
+        <label class="field-label small-label" for="new-course-code">
+          <span class="label-text">Mã học phần <span class="required">*</span></span>
+          <input id="new-course-code" class="input" type="text" maxlength="20" placeholder="Ví dụ: DSA, INT1332" required />
+        </label>
+
+        <label class="field-label small-label" for="new-course-name">
+          <span class="label-text">Tên học phần <span class="required">*</span></span>
+          <input id="new-course-name" class="input" type="text" maxlength="200" placeholder="Ví dụ: Cấu trúc dữ liệu & Giải thuật" required />
+        </label>
+
+        <label class="field-label small-label" for="new-course-desc">
+          <span class="label-text">Mô tả <span class="optional-label">(tùy chọn)</span></span>
+          <textarea id="new-course-desc" class="textarea modal-textarea" rows="3" placeholder="Ghi chú phạm vi học phần..."></textarea>
+        </label>
+
+        <div class="modal-actions">
+          <button class="button button-quiet" id="cancel-add-course" type="button">Hủy</button>
+          <button class="button button-primary" id="submit-add-course" type="submit">Lưu học phần</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <div class="toast-region" id="toast-region" aria-live="polite" aria-atomic="true"></div>
+  <script src="app.js" defer></script>
+</body>
+</html>

@@ -6,3 +6,7 @@ pgvector
 python-dotenv
 openpyxl
 pytest
+fastapi
+uvicorn
+python-multipart
+python-docx
