@@ -83,24 +83,46 @@ def _db_cursor():
 
 
 def find_by_hash(ma_bam: str) -> dict | None:
-    """Tìm câu hỏi đang hoạt động theo mã băm nội dung."""
-    _validate_hash(ma_bam)
+    """Tìm câu hỏi đang hoạt động trùng mã băm SHA-256, kèm metadata học thuật."""
+    if not isinstance(ma_bam, str) or len(ma_bam) != 64:
+        raise ValueError("ma_bam phải là chuỗi SHA-256 đúng 64 ký tự.")
+
     sql = """
-        SELECT ma_cau_hoi, ma_chuong, noi_dung, ma_bam
-        FROM cau_hoi
-        WHERE ma_bam = %s AND trang_thai = TRUE
+        SELECT
+            ch.ma_cau_hoi,
+            ch.ma_chuong,
+            c.ma_mon_hoc,
+            COALESCE(c.ten_chuong, '') AS ten_chuong,
+            ch.ma_muc_do,
+            COALESCE(b.ten_muc_do, '') AS ten_muc_do,
+            COALESCE(ch.dap_an->>'clo', '') AS clo,
+            ch.noi_dung,
+            ch.ma_bam,
+            ch.dap_an
+        FROM cau_hoi ch
+        LEFT JOIN chuong c ON ch.ma_chuong = c.ma_chuong
+        LEFT JOIN muc_do_bloom b ON ch.ma_muc_do = b.ma_muc_do
+        WHERE ch.ma_bam = %s AND ch.trang_thai = TRUE
+        LIMIT 1
     """
     with _db_cursor() as cur:
         cur.execute(sql, (ma_bam,))
         row = cur.fetchone()
 
-    if not row:
+    if row is None:
         return None
+
     return {
-        "ma_cau_hoi": row[0],
-        "ma_chuong": row[1],
-        "noi_dung": row[2],
-        "ma_bam": row[3],
+        "ma_cau_hoi": int(row[0]),
+        "ma_chuong": int(row[1]),
+        "ma_mon_hoc": row[2] or "",
+        "ten_chuong": row[3] or "",
+        "ma_muc_do": int(row[4]) if row[4] is not None else None,
+        "ten_muc_do": row[5] or "",
+        "clo": row[6] or "",
+        "noi_dung": row[7],
+        "ma_bam": row[8],
+        "dap_an": row[9] if isinstance(row[9], dict) else {},
     }
 
 
@@ -140,33 +162,39 @@ def search_top_k(
     top_k: int = 10,
     ten_model: str | None = None,
 ) -> list[dict]:
-    """Tìm top_k câu hỏi có độ tương đồng cosine cao nhất trong cùng môn học."""
+    """Tìm Top-k câu hỏi gần nghĩa nhất trong cùng môn học (dùng cho STS)."""
     vec = _validate_vector(query_vector)
     if top_k < 1:
         raise ValueError("top_k phải lớn hơn hoặc bằng 1.")
 
     where_clauses = [
-        "chuong.ma_mon_hoc = %s",
-        "cau_hoi.trang_thai = TRUE",
-        "cau_hoi.vector_noi_dung IS NOT NULL",
+        "c.ma_mon_hoc = %s",
+        "ch.trang_thai = TRUE",
+        "ch.vector_noi_dung IS NOT NULL",
     ]
     where_params: list = [ma_mon_hoc]
 
     if ten_model is not None:
-        where_clauses.append("cau_hoi.ten_model = %s")
+        where_clauses.append("ch.ten_model = %s")
         where_params.append(ten_model)
 
     sql = f"""
         SELECT
-            cau_hoi.ma_cau_hoi,
-            cau_hoi.ma_chuong,
-            cau_hoi.ma_muc_do,
-            cau_hoi.noi_dung,
-            1 - (cau_hoi.vector_noi_dung <=> %s) AS diem_tuong_dong
-        FROM cau_hoi
-        JOIN chuong ON cau_hoi.ma_chuong = chuong.ma_chuong
+            ch.ma_cau_hoi,
+            ch.ma_chuong,
+            c.ma_mon_hoc,
+            COALESCE(c.ten_chuong, '') AS ten_chuong,
+            ch.ma_muc_do,
+            COALESCE(b.ten_muc_do, '') AS ten_muc_do,
+            COALESCE(ch.dap_an->>'clo', '') AS clo,
+            ch.noi_dung,
+            ch.dap_an,
+            1 - (ch.vector_noi_dung <=> %s) AS diem_tuong_dong
+        FROM cau_hoi ch
+        JOIN chuong c ON ch.ma_chuong = c.ma_chuong
+        LEFT JOIN muc_do_bloom b ON ch.ma_muc_do = b.ma_muc_do
         WHERE {' AND '.join(where_clauses)}
-        ORDER BY cau_hoi.vector_noi_dung <=> %s ASC
+        ORDER BY ch.vector_noi_dung <=> %s ASC
         LIMIT %s
     """
     params = [vec, *where_params, vec, top_k]
@@ -177,11 +205,16 @@ def search_top_k(
 
     return [
         {
-            "ma_cau_hoi": r[0],
-            "ma_chuong": r[1],
-            "ma_muc_do": r[2],
-            "noi_dung": r[3],
-            "diem_tuong_dong": float(r[4]),
+            "ma_cau_hoi": int(r[0]),
+            "ma_chuong": int(r[1]),
+            "ma_mon_hoc": r[2] or ma_mon_hoc,
+            "ten_chuong": r[3] or "",
+            "ma_muc_do": int(r[4]) if r[4] is not None else None,
+            "ten_muc_do": r[5] or "",
+            "clo": r[6] or "",
+            "noi_dung": r[7],
+            "dap_an": r[8] if isinstance(r[8], dict) else {},
+            "diem_tuong_dong": float(r[9]),
         }
         for r in rows
     ]

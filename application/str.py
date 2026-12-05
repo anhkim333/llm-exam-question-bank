@@ -1,8 +1,10 @@
 from __future__ import annotations
+
 import logging
 import re
 from dataclasses import asdict, dataclass
 from typing import Any, Callable
+
 from application.clean import clean_question
 
 logger = logging.getLogger(__name__)
@@ -29,6 +31,7 @@ class CauHoiLienQuan:
     ma_cau_hoi: int
     ma_hien_thi: str
     ma_mon_hoc: str
+    ten_mon_hoc: str
     ma_chuong: int
     ten_chuong: str
     ma_muc_do: int
@@ -47,7 +50,7 @@ class CauHoiLienQuan:
 @dataclass
 class KetQuaTimKiem:
     truy_van_sach: str
-    ma_mon_hoc: str
+    ma_mon_hoc: str | None
     tong_ung_vien_loc_tho: int
     ket_qua: list[CauHoiLienQuan]
 
@@ -125,7 +128,7 @@ def tinh_diem_lien_quan(
 
 def tim_kiem_lien_quan(
     truy_van: str,
-    ma_mon_hoc: str = "DSA",
+    ma_mon_hoc: str | None = "DSA",
     *,
     top_k: int = 10,
     so_ung_vien_loc_tho: int = SO_UNG_VIEN_LOC_THO_MAC_DINH,
@@ -142,6 +145,7 @@ def tim_kiem_lien_quan(
     if bloom_muc_tieu is not None and not (1 <= int(bloom_muc_tieu) <= 4):
         raise ValueError("bloom_muc_tieu phải nằm trong khoảng 1..4.")
 
+    ma_mon_chuan = ma_mon_hoc.strip() or None if isinstance(ma_mon_hoc, str) else None
     pt = phu_thuoc or tao_phu_thuoc_that()
     truy_van_sach = clean_question(truy_van)["clean_text"]
     vector = pt.ma_hoa(truy_van_sach)
@@ -153,7 +157,7 @@ def tim_kiem_lien_quan(
 
     dong_tho = pt.tim_ung_vien(
         vector,
-        ma_mon_hoc,
+        ma_mon_chuan,
         top_k=can_lay,
         ma_chuong=ma_chuong,
         loai_cau=loai_cau,
@@ -172,11 +176,13 @@ def tim_kiem_lien_quan(
             bloom_muc_tieu=bloom_muc_tieu,
             clo_muc_tieu=clo_muc_tieu,
         )
+        ma_mon_cau = str(d.get("ma_mon_hoc") or ma_mon_chuan or "")
         da_cham.append(
             CauHoiLienQuan(
                 ma_cau_hoi=int(d["ma_cau_hoi"]),
                 ma_hien_thi=_tao_ma_hien_thi(d),
-                ma_mon_hoc=str(d.get("ma_mon_hoc") or ma_mon_hoc),
+                ma_mon_hoc=ma_mon_cau,
+                ten_mon_hoc=str(d.get("ten_mon_hoc") or ma_mon_cau),
                 ma_chuong=int(d["ma_chuong"]),
                 ten_chuong=str(d.get("ten_chuong") or ""),
                 ma_muc_do=int(d["ma_muc_do"]),
@@ -199,13 +205,13 @@ def tim_kiem_lien_quan(
 
     logger.info(
         "tim_kiem_lien_quan: mon=%s, loc_tho=%d, tra_ve=%d",
-        ma_mon_hoc,
+        ma_mon_chuan or "TAT_CA",
         len(dong_tho),
         len(ket_qua_cuoi),
     )
     return KetQuaTimKiem(
         truy_van_sach=truy_van_sach,
-        ma_mon_hoc=ma_mon_hoc,
+        ma_mon_hoc=ma_mon_chuan,
         tong_ung_vien_loc_tho=len(dong_tho),
         ket_qua=ket_qua_cuoi,
     )

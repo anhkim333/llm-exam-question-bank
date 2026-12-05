@@ -1,7 +1,9 @@
 from __future__ import annotations
+
 import logging
 from dataclasses import asdict, dataclass, field
 from typing import Any, Callable
+
 from application.clean import clean_question
 from application.sts_rules import kiem_tra_bay
 
@@ -21,6 +23,37 @@ THUAT_TOAN_COSINE = "COSINE"
 THUAT_TOAN_COSINE_RULE = "COSINE_RULE"
 
 
+def _tao_ma_hien_thi(ma_cau_hoi: int, ma_mon_hoc: str, dap_an: Any) -> str:
+    if isinstance(dap_an, dict):
+        ma_excel = str(dap_an.get("ma_cau_hoi_excel") or "").strip()
+        if ma_excel:
+            return ma_excel
+    tien_to = (ma_mon_hoc or "Q").strip().upper()
+    return f"{tien_to}-{ma_cau_hoi:04d}"
+
+
+def _tinh_phan_tram(diem_cosine: float) -> float:
+    return round(max(0.0, min(1.0, diem_cosine)) * 100.0, 1)
+
+
+def _trich_metadata(dong: dict[str, Any], ma_mon_hoc: str) -> dict[str, Any]:
+    ma_cau_hoi = int(dong["ma_cau_hoi"])
+    dap_an = dong.get("dap_an")
+    mon = str(dong.get("ma_mon_hoc") or ma_mon_hoc or "")
+    ma_muc_do_tho = dong.get("ma_muc_do")
+    clo_tho = dong.get("clo")
+    if not clo_tho and isinstance(dap_an, dict):
+        clo_tho = dap_an.get("clo")
+
+    return {
+        "ma_hien_thi": _tao_ma_hien_thi(ma_cau_hoi, mon, dap_an),
+        "ten_chuong": str(dong.get("ten_chuong") or ""),
+        "ma_muc_do": int(ma_muc_do_tho) if ma_muc_do_tho is not None else None,
+        "ten_muc_do": str(dong.get("ten_muc_do") or ""),
+        "clo": str(clo_tho or ""),
+    }
+
+
 @dataclass
 class UngVien:
     ma_cau_hoi: int
@@ -30,6 +63,12 @@ class UngVien:
     ket_luan_tho: str = MOI
     can_xem_ky: bool = False
     ly_do_bay: list[str] = field(default_factory=list)
+    ma_hien_thi: str = ""
+    phan_tram_tuong_dong: float = 0.0
+    ten_chuong: str = ""
+    ma_muc_do: int | None = None
+    ten_muc_do: str = ""
+    clo: str = ""
 
 
 @dataclass
@@ -106,11 +145,14 @@ def danh_gia_ung_vien(
     ung_vien_tho: dict[str, Any],
     nguong_trung: float = NGUONG_TRUNG_MAC_DINH,
     nguong_nghi_trung: float = NGUONG_NGHI_TRUNG_MAC_DINH,
+    *,
+    ma_mon_hoc: str = "",
 ) -> UngVien:
     diem = _ep_cosine(ung_vien_tho["diem_tuong_dong"])
     ket_luan_tho = phan_loai(diem, nguong_trung, nguong_nghi_trung)
     ly_do = kiem_tra_bay(cau_moi, ung_vien_tho["noi_dung"]) if ket_luan_tho != MOI else []
     ket_luan, can_xem_ky = ap_hau_kiem(ket_luan_tho, ly_do)
+    meta = _trich_metadata(ung_vien_tho, ma_mon_hoc)
     return UngVien(
         ma_cau_hoi=int(ung_vien_tho["ma_cau_hoi"]),
         noi_dung=ung_vien_tho["noi_dung"],
@@ -119,16 +161,25 @@ def danh_gia_ung_vien(
         ket_luan_tho=ket_luan_tho,
         can_xem_ky=can_xem_ky,
         ly_do_bay=ly_do,
+        phan_tram_tuong_dong=_tinh_phan_tram(diem),
+        **meta,
     )
 
 
-def _ket_qua_tu_hash(cau_sach: str, cau_trung: dict[str, Any]) -> KetQuaKiemTra:
+def _ket_qua_tu_hash(
+    cau_sach: str,
+    cau_trung: dict[str, Any],
+    ma_mon_hoc: str = "",
+) -> KetQuaKiemTra:
+    meta = _trich_metadata(cau_trung, ma_mon_hoc)
     ung_vien = UngVien(
         ma_cau_hoi=int(cau_trung["ma_cau_hoi"]),
         noi_dung=cau_trung["noi_dung"],
         diem_cosine=1.0,
         ket_luan=TRUNG,
         ket_luan_tho=TRUNG,
+        phan_tram_tuong_dong=100.0,
+        **meta,
     )
     return KetQuaKiemTra(
         ket_luan=TRUNG,
@@ -160,7 +211,9 @@ def _tim_ung_vien(
         d for d in dong_tho if int(d["ma_cau_hoi"]) != ma_cau_hoi_bo_qua
     ][:top_k]
     return [
-        danh_gia_ung_vien(cau_sach, d, nguong_trung, nguong_nghi_trung)
+        danh_gia_ung_vien(
+            cau_sach, d, nguong_trung, nguong_nghi_trung, ma_mon_hoc=ma_mon_hoc
+        )
         for d in dong_tho
     ]
 
@@ -186,7 +239,7 @@ def kiem_tra_trung(
 
     cau_trung = pt.tim_theo_hash(cau["content_hash"])
     if cau_trung is not None and int(cau_trung["ma_cau_hoi"]) != ma_cau_hoi_bo_qua:
-        ket_qua = _ket_qua_tu_hash(cau_sach, cau_trung)
+        ket_qua = _ket_qua_tu_hash(cau_sach, cau_trung, ma_mon_hoc)
         if ghi_log:
             ket_qua.ma_lich_su = pt.ghi_log_trung(
                 noi_dung_kiem_tra=cau_sach,
