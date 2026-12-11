@@ -13,15 +13,10 @@ BANG_BLOOM: dict[str, int] = {
     "2": 2, "hieu": 2, "thong hieu": 2, "understand": 2, "comprehension": 2, "trung binh": 2,
     "3": 3, "van dung": 3, "ap dung": 3, "apply": 3, "application": 3, "kha": 3,
     "4": 4, "van dung cao": 4, "phan tich": 4, "danh gia": 4, "sang tao": 4,
-    "analyze": 4, "analyse": 4, "evaluate": 4, "create": 4, "kho": 4, "nang cao": 4,
-}
+    "analyze": 4, "analyse": 4, "evaluate": 4, "create": 4, "kho": 4, "nang cao": 4,}
 
-_NHOM_MCQ: set[str] = {
-    "mcq", "tracnghiem", "tn", "multiplechoice", "singlechoice", "choice", "quiz",
-}
-_NHOM_ESSAY: set[str] = {
-    "essay", "tuluan", "tl", "shortanswer", "open", "code", "baitap",
-}
+_NHOM_MCQ: set[str] = {"mcq", "tracnghiem", "tn", "multiplechoice", "singlechoice", "choice", "quiz",}
+_NHOM_ESSAY: set[str] = {"essay", "tuluan", "tl", "shortanswer", "open", "code", "baitap",}
 _SO_SANG_LUA_CHON: dict[str, str] = {"1": "A", "2": "B", "3": "C", "4": "D"}
 
 _BANG_DAU_OA: dict[str, str] = {"à": "òa", "á": "óa", "ả": "ỏa", "ã": "õa", "ạ": "ọa"}

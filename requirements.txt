@@ -5,8 +5,9 @@ psycopg2-binary
 pgvector
 python-dotenv
 openpyxl
-pytest
+python-docx
 fastapi
 uvicorn
 python-multipart
-python-docx
+pydantic
+pytest
