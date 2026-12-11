@@ -8,7 +8,7 @@ from api.schemas import (
 )
 from core import db
 from core.ingestion import import_data, reader
-from core.modul_1 import sts
+from core.sts_processing import sts
 
 router = APIRouter(prefix="/api", tags=["Module 1 - Nhập liệu & Kiểm tra trùng (STS)"])
 

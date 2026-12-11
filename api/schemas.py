@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import BaseModel, Field, field_validator
 
@@ -10,6 +10,15 @@ def _rong_thanh_none(v: Any) -> Any:
         sach = v.strip()
         return sach or None
     return v
+
+
+def _kiem_tra_loai_cau_tuy_chon(v: str | None) -> str | None:
+    if v is None:
+        return None
+    chuan = v.upper()
+    if chuan not in ("MCQ", "ESSAY"):
+        raise ValueError("loai_cau chỉ chấp nhận 'MCQ' hoặc 'ESSAY'.")
+    return chuan
 
 
 class MonHocPayload(BaseModel):
@@ -98,7 +107,12 @@ class TimKiemRequest(BaseModel):
         return sach
 
     @field_validator(
-        "ma_mon_hoc", "ma_chuong", "bloom", "clo", "loai_cau", "ma_cau_hoi_bo_qua",
+        "ma_mon_hoc",
+        "ma_chuong",
+        "bloom",
+        "clo",
+        "loai_cau",
+        "ma_cau_hoi_bo_qua",
         mode="before",
     )
     @classmethod
@@ -108,9 +122,79 @@ class TimKiemRequest(BaseModel):
     @field_validator("loai_cau")
     @classmethod
     def kiem_tra_loai_cau(cls, v: str | None) -> str | None:
-        if v is None:
-            return None
-        chuan = v.upper()
-        if chuan not in ("MCQ", "ESSAY"):
-            raise ValueError("loai_cau chỉ chấp nhận 'MCQ' hoặc 'ESSAY'.")
-        return chuan
+        return _kiem_tra_loai_cau_tuy_chon(v)
+
+
+class SinhDeRequest(BaseModel):
+    ma_mon_hoc: str = Field(..., min_length=1, max_length=20)
+    tieu_de: str = Field(..., min_length=1, max_length=200)
+    tong_so_cau: int = Field(..., ge=1, le=200)
+    thoi_gian_lam_bai: int = Field(default=60, ge=1, le=300)
+    phan_bo_bloom: dict[int, int] = Field(default_factory=dict)
+    rang_buoc_chuong: dict[int, tuple[int, int]] = Field(default_factory=dict)
+    rang_buoc_clo: dict[str, tuple[int, int]] = Field(default_factory=dict)
+    loai_cau: str | None = Field(default=None)
+    so_cau_loai: dict[str, int] = Field(default_factory=dict)
+    loai_tru_n_de_gan_nhat: int = Field(default=0, ge=0, le=50)
+    nguong_tuong_dong_toi_da: float = Field(default=0.70, gt=0.0, le=1.0)
+    so_ma_de: int = Field(default=1, ge=1, le=20)
+    tong_diem: float = Field(default=10.0, gt=0.0, le=100.0)
+    seed: int | None = Field(default=None)
+
+    @field_validator("ma_mon_hoc", "tieu_de")
+    @classmethod
+    def khong_rong_sinh_de(cls, v: str) -> str:
+        sach = v.strip()
+        if not sach:
+            raise ValueError("Không được để trống hoặc chỉ chứa khoảng trắng.")
+        return sach
+
+    @field_validator("loai_cau", "seed", mode="before")
+    @classmethod
+    def chuan_hoa_rong_sinh_de(cls, v: Any) -> Any:
+        return _rong_thanh_none(v)
+
+    @field_validator("loai_cau")
+    @classmethod
+    def kiem_tra_loai_cau_sinh_de(cls, v: str | None) -> str | None:
+        return _kiem_tra_loai_cau_tuy_chon(v)
+
+
+class ChiTietCauDePayload(BaseModel):
+    ma_cau_hoi: int = Field(..., ge=1)
+    thu_tu: int = Field(..., ge=1)
+    diem: float = Field(..., gt=0.0, le=100.0)
+
+
+class LuuDeThiRequest(BaseModel):
+    ma_de_thi: str | None = Field(default=None, max_length=30)
+    ma_mon_hoc: str = Field(..., min_length=1, max_length=20)
+    tieu_de: str = Field(..., min_length=1, max_length=200)
+    thoi_gian_lam_bai: int = Field(default=60, ge=1, le=300)
+    chi_tiet: list[ChiTietCauDePayload] = Field(..., min_length=1, max_length=200)
+
+    @field_validator("ma_mon_hoc", "tieu_de")
+    @classmethod
+    def khong_rong_luu_de(cls, v: str) -> str:
+        sach = v.strip()
+        if not sach:
+            raise ValueError("Không được để trống hoặc chỉ chứa khoảng trắng.")
+        return sach
+
+    @field_validator("ma_de_thi", mode="before")
+    @classmethod
+    def chuan_hoa_ma_de_thi(cls, v: Any) -> Any:
+        return _rong_thanh_none(v)
+
+
+class XuatDeTruocRequest(BaseModel):
+    loai: Literal["de", "dap_an", "zip"] = Field(default="de")
+    tieu_de: str = Field(default="Đề kiểm tra", min_length=1, max_length=200)
+    ma_mon_hoc: str = Field(default="", max_length=20)
+    ten_mon_hoc: str = Field(default="", max_length=100)
+    thoi_gian_lam_bai: int = Field(default=60, ge=1, le=300)
+    ma_de: str = Field(default="", max_length=20)
+    ten_truong: str = Field(default="TRƯỜNG ĐẠI HỌC", max_length=150)
+    ten_khoa: str = Field(default="KHOA CÔNG NGHỆ THÔNG TIN", max_length=150)
+    cac_cau: list[dict[str, Any]] = Field(default_factory=list)
+    cac_ma_de: list[dict[str, Any]] = Field(default_factory=list)

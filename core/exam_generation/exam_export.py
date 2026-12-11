@@ -13,7 +13,8 @@ from docx.oxml import OxmlElement
 from docx.oxml.ns import qn
 from docx.shared import Cm, Pt
 
-CAC_NHAN_LUA_CHON = ("A", "B", "C", "D")
+from core.clean import CAC_LUA_CHON
+
 FONT_MAC_DINH = "Times New Roman"
 
 
@@ -23,6 +24,17 @@ def _lay(doi_tuong: Any, khoa: str, mac_dinh: Any = "") -> Any:
         return mac_dinh if val is None else val
     val = getattr(doi_tuong, khoa, mac_dinh)
     return mac_dinh if val is None else val
+
+
+def _lay_truong_cau(cau: Any, khoa: str, mac_dinh: Any = "") -> Any:
+    val = _lay(cau, khoa, None)
+    if val not in (None, "", {}):
+        return val
+    dap_an = _lay(cau, "dap_an", None)
+    if isinstance(dap_an, Mapping):
+        nested = dap_an.get(khoa, mac_dinh)
+        return mac_dinh if nested is None else nested
+    return mac_dinh
 
 
 def _an_toan_ten_file(chuoi: str) -> str:
@@ -62,9 +74,14 @@ def _them_doan(
     p.paragraph_format.space_before = Pt(khoang_truoc)
     p.paragraph_format.space_after = Pt(khoang_sau)
     if van_ban:
-        run = p.add_run(van_ban)
-        _dat_font_run(run, co_chu=co_chu, dam=dam, nghieng=nghieng)
+        _dat_font_run(p.add_run(van_ban), co_chu=co_chu, dam=dam, nghieng=nghieng)
     return p
+
+
+def _ghi_o_bang(o: Any, van_ban: str, *, co_chu: int = 11, dam: bool = False) -> None:
+    p = o.paragraphs[0]
+    p.alignment = WD_ALIGN_PARAGRAPH.CENTER
+    _dat_font_run(p.add_run(van_ban), co_chu=co_chu, dam=dam)
 
 
 def _tao_tai_lieu_a4() -> Any:
@@ -80,13 +97,12 @@ def _tao_tai_lieu_a4() -> Any:
 
 
 def _xoa_vien_bang(bang: Any) -> None:
-    tbl_pr = bang._tbl.tblPr
     borders = OxmlElement("w:tblBorders")
     for canh in ("top", "left", "bottom", "right", "insideH", "insideV"):
         el = OxmlElement(f"w:{canh}")
         el.set(qn("w:val"), "none")
         borders.append(el)
-    tbl_pr.append(borders)
+    bang._tbl.tblPr.append(borders)
 
 
 def _ve_khung_tieu_de(
@@ -105,15 +121,14 @@ def _ve_khung_tieu_de(
     bang.alignment = WD_TABLE_ALIGNMENT.CENTER
     _xoa_vien_bang(bang)
 
-    trai, phai = bang.rows[0].cells[0], bang.rows[0].cells[1]
-    p_trai = trai.paragraphs[0]
+    p_trai = bang.rows[0].cells[0].paragraphs[0]
     p_trai.alignment = WD_ALIGN_PARAGRAPH.CENTER
     _dat_font_run(p_trai.add_run(f"{ten_truong.upper()}\n"), co_chu=11, dam=True)
     _dat_font_run(p_trai.add_run(f"{ten_khoa.upper()}\n"), co_chu=11, dam=True)
     mon_hien_thi = f"{ten_mon_hoc} ({ma_mon_hoc})" if ten_mon_hoc else ma_mon_hoc
     _dat_font_run(p_trai.add_run(f"Học phần: {mon_hien_thi}"), co_chu=11, nghieng=True)
 
-    p_phai = phai.paragraphs[0]
+    p_phai = bang.rows[0].cells[1].paragraphs[0]
     p_phai.alignment = WD_ALIGN_PARAGRAPH.CENTER
     nhan_loai = "ĐÁP ÁN & HƯỚNG DẪN CHẤM" if la_dap_an else "ĐỀ THI KẾT THÚC HỌC PHẦN"
     _dat_font_run(p_phai.add_run(f"{nhan_loai}\n"), co_chu=12, dam=True)
@@ -130,11 +145,8 @@ def _tach_nhom_cau(cac_cau: Sequence[Any]) -> tuple[list[Any], list[Any]]:
     mcq: list[Any] = []
     essay: list[Any] = []
     for cau in cac_cau:
-        loai = str(_lay(cau, "loai_cau", "ESSAY")).strip().upper()
-        if loai == "MCQ":
-            mcq.append(cau)
-        else:
-            essay.append(cau)
+        loai = str(_lay_truong_cau(cau, "loai_cau", "ESSAY")).strip().upper()
+        (mcq if loai == "MCQ" else essay).append(cau)
     return mcq, essay
 
 
@@ -155,35 +167,35 @@ def _ghi_cau_hoi_vao_de(doc: Any, cau: Any, stt_mac_dinh: int) -> None:
     _dat_font_run(p.add_run(f"Câu {stt}{diem_str}: "), co_chu=12, dam=True)
     _dat_font_run(p.add_run(noi_dung), co_chu=12)
 
-    loai = str(_lay(cau, "loai_cau", "ESSAY")).strip().upper()
-    if loai != "MCQ":
+    if str(_lay_truong_cau(cau, "loai_cau", "ESSAY")).strip().upper() != "MCQ":
         return
 
-    lua_chon = _lay(cau, "lua_chon", {})
+    lua_chon = _lay_truong_cau(cau, "lua_chon", {})
     if not isinstance(lua_chon, Mapping):
         return
     cac_muc = [
         (nhan, str(lua_chon.get(nhan) or "").strip())
-        for nhan in CAC_NHAN_LUA_CHON
+        for nhan in CAC_LUA_CHON
         if str(lua_chon.get(nhan) or "").strip()
     ]
     if not cac_muc:
         return
 
-    if all(len(nd) <= 22 for _, nd in cac_muc):
-        p_lc = _them_doan(doc, "", khoang_sau=3.0)
-        p_lc.paragraph_format.left_indent = Cm(0.5)
-        for idx, (nhan, nd) in enumerate(cac_muc):
+    mot_dong = all(len(nd) <= 22 for _, nd in cac_muc)
+    p_chung = _them_doan(doc, "", khoang_sau=3.0) if mot_dong else None
+    if p_chung is not None:
+        p_chung.paragraph_format.left_indent = Cm(0.5)
+
+    for idx, (nhan, nd) in enumerate(cac_muc):
+        if p_chung is not None:
             if idx > 0:
-                _dat_font_run(p_lc.add_run("      "), co_chu=12)
-            _dat_font_run(p_lc.add_run(f"{nhan}. "), co_chu=12, dam=True)
-            _dat_font_run(p_lc.add_run(nd), co_chu=12)
-    else:
-        for nhan, nd in cac_muc:
-            p_lc = _them_doan(doc, "", khoang_sau=1.5)
-            p_lc.paragraph_format.left_indent = Cm(0.5)
-            _dat_font_run(p_lc.add_run(f"{nhan}. "), co_chu=12, dam=True)
-            _dat_font_run(p_lc.add_run(nd), co_chu=12)
+                _dat_font_run(p_chung.add_run("      "), co_chu=12)
+            doan = p_chung
+        else:
+            doan = _them_doan(doc, "", khoang_sau=1.5)
+            doan.paragraph_format.left_indent = Cm(0.5)
+        _dat_font_run(doan.add_run(f"{nhan}. "), co_chu=12, dam=True)
+        _dat_font_run(doan.add_run(nd), co_chu=12)
 
 
 def _luu_bytes(doc: Any) -> bytes:
@@ -232,8 +244,7 @@ def xuat_de_thi_docx(
     if essay:
         if co_hai_phan:
             _them_doan(doc, "PHẦN II. TỰ LUẬN", co_chu=12, dam=True, khoang_truoc=8.0)
-        bat_dau = len(mcq) + 1
-        for idx, cau in enumerate(essay, start=bat_dau):
+        for idx, cau in enumerate(essay, start=len(mcq) + 1):
             _ghi_cau_hoi_vao_de(doc, cau, idx)
 
     _them_doan(
@@ -289,41 +300,34 @@ def xuat_dap_an_docx(
         _them_doan(
             doc, "I. BẢNG ĐÁP ÁN TRẮC NGHIỆM", co_chu=12, dam=True, khoang_truoc=4.0
         )
-        so_cot_cap = 5
+        so_cot_cap = min(5, len(mcq))
         so_hang = (len(mcq) + so_cot_cap - 1) // so_cot_cap
         bang = doc.add_table(rows=so_hang + 1, cols=so_cot_cap * 2)
         bang.style = "Table Grid"
         bang.alignment = WD_TABLE_ALIGNMENT.CENTER
 
         for c in range(so_cot_cap):
-            for offset, nhan in ((0, "Câu"), (1, "Đáp án")):
-                p = bang.rows[0].cells[c * 2 + offset].paragraphs[0]
-                p.alignment = WD_ALIGN_PARAGRAPH.CENTER
-                _dat_font_run(p.add_run(nhan), co_chu=11, dam=True)
+            _ghi_o_bang(bang.rows[0].cells[c * 2], "Câu", dam=True)
+            _ghi_o_bang(bang.rows[0].cells[c * 2 + 1], "Đáp án", dam=True)
 
         for idx, cau in enumerate(mcq):
             hang = idx // so_cot_cap + 1
             cot = (idx % so_cot_cap) * 2
             stt = _lay(cau, "thu_tu", idx + 1) or (idx + 1)
-            da = str(_lay(cau, "dap_an_dung", "")).strip() or "-"
-
-            p_stt = bang.rows[hang].cells[cot].paragraphs[0]
-            p_stt.alignment = WD_ALIGN_PARAGRAPH.CENTER
-            _dat_font_run(p_stt.add_run(str(stt)), co_chu=11)
-
-            p_da = bang.rows[hang].cells[cot + 1].paragraphs[0]
-            p_da.alignment = WD_ALIGN_PARAGRAPH.CENTER
-            _dat_font_run(p_da.add_run(da), co_chu=11, dam=True)
+            da = str(_lay_truong_cau(cau, "dap_an_dung", "")).strip() or "-"
+            _ghi_o_bang(bang.rows[hang].cells[cot], str(stt))
+            _ghi_o_bang(bang.rows[hang].cells[cot + 1], da, dam=True)
 
     if essay:
-        _them_doan(
-            doc, "II. HƯỚNG DẪN CHẤM TỰ LUẬN", co_chu=12, dam=True, khoang_truoc=10.0
-        )
-        bat_dau = len(mcq) + 1
-        for idx, cau in enumerate(essay, start=bat_dau):
+        tieu_muc = "II. HƯỚNG DẪN CHẤM TỰ LUẬN" if mcq else "I. HƯỚNG DẪN CHẤM TỰ LUẬN"
+        _them_doan(doc, tieu_muc, co_chu=12, dam=True, khoang_truoc=10.0)
+        for idx, cau in enumerate(essay, start=len(mcq) + 1):
             stt = _lay(cau, "thu_tu", idx) or idx
             diem_str = _dinh_dang_diem(_lay(cau, "diem", 0.0))
-            da = str(_lay(cau, "dap_an_dung", "")).strip() or "(Chưa nhập hướng dẫn chấm)"
+            da = (
+                str(_lay_truong_cau(cau, "dap_an_dung", "")).strip()
+                or "(Chưa nhập hướng dẫn chấm)"
+            )
             p = _them_doan(doc, "", khoang_truoc=3.0, khoang_sau=3.0)
             _dat_font_run(p.add_run(f"Câu {stt}{diem_str}: "), co_chu=12, dam=True)
             _dat_font_run(p.add_run(da), co_chu=12)
@@ -347,31 +351,25 @@ def xuat_bo_de_zip(
 
     bo_dem = io.BytesIO()
     tien_to = _an_toan_ten_file(ma_mon_hoc or tieu_de)
+    thong_tin_chung: dict[str, Any] = {
+        "tieu_de": tieu_de,
+        "ma_mon_hoc": ma_mon_hoc,
+        "ten_mon_hoc": ten_mon_hoc,
+        "thoi_gian_lam_bai": thoi_gian_lam_bai,
+        "ten_truong": ten_truong,
+        "ten_khoa": ten_khoa,
+    }
     with zipfile.ZipFile(bo_dem, mode="w", compression=zipfile.ZIP_DEFLATED) as zf:
         for idx, bien_the in enumerate(cac_ma_de, start=1):
             ma_de = str(_lay(bien_the, "ma_de", str(100 + idx))).strip()
-            cac_cau = _lay(bien_the, "cau_hoi", [])
+            cac_cau = _lay(bien_the, "cac_cau", None) or _lay(bien_the, "cau_hoi", [])
             ma_sach = _an_toan_ten_file(ma_de)
-            de_bytes = xuat_de_thi_docx(
-                cac_cau,
-                tieu_de=tieu_de,
-                ma_mon_hoc=ma_mon_hoc,
-                ten_mon_hoc=ten_mon_hoc,
-                thoi_gian_lam_bai=thoi_gian_lam_bai,
-                ma_de=ma_de,
-                ten_truong=ten_truong,
-                ten_khoa=ten_khoa,
+            zf.writestr(
+                f"{tien_to}_De_{ma_sach}.docx",
+                xuat_de_thi_docx(cac_cau, ma_de=ma_de, **thong_tin_chung),
             )
-            da_bytes = xuat_dap_an_docx(
-                cac_cau,
-                tieu_de=tieu_de,
-                ma_mon_hoc=ma_mon_hoc,
-                ten_mon_hoc=ten_mon_hoc,
-                thoi_gian_lam_bai=thoi_gian_lam_bai,
-                ma_de=ma_de,
-                ten_truong=ten_truong,
-                ten_khoa=ten_khoa,
+            zf.writestr(
+                f"{tien_to}_DapAn_{ma_sach}.docx",
+                xuat_dap_an_docx(cac_cau, ma_de=ma_de, **thong_tin_chung),
             )
-            zf.writestr(f"{tien_to}_De_{ma_sach}.docx", de_bytes)
-            zf.writestr(f"{tien_to}_DapAn_{ma_sach}.docx", da_bytes)
     return bo_dem.getvalue()

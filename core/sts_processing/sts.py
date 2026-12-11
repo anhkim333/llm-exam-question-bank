@@ -5,7 +5,7 @@ from dataclasses import asdict, dataclass, field
 from typing import Any, Callable
 
 from core.clean import clean_question
-from core.modul_1.sts_rules import kiem_tra_bay
+from core.sts_processing.sts_rules import kiem_tra_bay
 
 logger = logging.getLogger(__name__)
 
