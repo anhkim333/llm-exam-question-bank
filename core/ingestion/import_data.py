@@ -3,7 +3,7 @@ from typing import Any
 import numpy as np
 import psycopg2
 
-from application.clean import (
+from core.clean import (
     CAC_LUA_CHON,
     chuan_hoa_bloom,
     chuan_hoa_chuong,
@@ -13,8 +13,8 @@ from application.clean import (
     clean_question,
     o_thanh_chuoi,
 )
-from application.db import find_by_hash, find_or_create_chapter, insert_question
-from application.embed import MODEL_NAME, embed_many, embed_one
+from core.db import find_by_hash, find_or_create_chapter, insert_question
+from core.embed import MODEL_NAME, embed_many, embed_one
 
 
 def chuan_hoa_du_lieu_cau_hoi(

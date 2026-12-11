@@ -4,7 +4,7 @@ import logging
 from dataclasses import asdict, dataclass
 from typing import Any, Callable
 
-from application.clean import chuan_hoa_clo, clean_question
+from core.clean import chuan_hoa_clo, clean_question
 
 logger = logging.getLogger(__name__)
 
@@ -62,7 +62,7 @@ class PhuThuocSTR:
 
 
 def tao_phu_thuoc_that() -> PhuThuocSTR:
-    from application import db, embed
+    from core import db, embed
 
     return PhuThuocSTR(
         ma_hoa=embed.embed_one,

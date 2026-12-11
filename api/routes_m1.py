@@ -1,16 +1,19 @@
 from __future__ import annotations
-
 from fastapi import APIRouter, File, Form, HTTPException, UploadFile
-
 from api.schemas import (
     CauHoiPayload,
     KiemTraTrungRequest,
     LuuDanhSachRequest,
     MonHocPayload,
 )
-from application import db, import_data, reader, sts
+from core import db
+from core.ingestion import import_data, reader
+from core.modul_1 import sts
 
 router = APIRouter(prefix="/api", tags=["Module 1 - Nhập liệu & Kiểm tra trùng (STS)"])
+
+MAX_IMPORT_BYTES = 15 * 1024 * 1024  # 15 MB
+MAX_IMPORT_QUESTIONS = 1000
 
 
 @router.get("/tong-quan")
@@ -145,11 +148,35 @@ async def xem_truoc_file_import(
     kiem_tra_sts: bool = Form(True),
 ):
     """Đọc file .xlsx / .docx tải lên từ client và quét trùng STS từng câu trước khi lưu."""
-    noi_dung_bytes = await file.read()
     try:
-        cac_cau, loi_doc = reader.doc_file_client(noi_dung_bytes, file.filename or "")
+        noi_dung_bytes = await file.read(MAX_IMPORT_BYTES + 1)
+    finally:
+        await file.close()
+
+    if not noi_dung_bytes:
+        raise HTTPException(status_code=400, detail="File tải lên rỗng.")
+    if len(noi_dung_bytes) > MAX_IMPORT_BYTES:
+        gioi_han_mb = MAX_IMPORT_BYTES // (1024 * 1024)
+        raise HTTPException(
+            status_code=413,
+            detail=f"File vượt quá giới hạn {gioi_han_mb} MB.",
+        )
+
+    try:
+        cac_cau, loi_doc = reader.doc_file_client(
+            noi_dung_bytes, file.filename or ""
+        )
     except ValueError as err:
         raise HTTPException(status_code=400, detail=str(err)) from err
+
+    if len(cac_cau) > MAX_IMPORT_QUESTIONS:
+        raise HTTPException(
+            status_code=422,
+            detail=(
+                f"Mỗi lần chỉ nhập tối đa {MAX_IMPORT_QUESTIONS} câu hỏi "
+                f"(file hiện có {len(cac_cau)} câu)."
+            ),
+        )
 
     ket_qua_tung_cau = []
     for idx, cau in enumerate(cac_cau, start=1):
@@ -179,6 +206,20 @@ async def xem_truoc_file_import(
 @router.post("/cau-hoi/import/luu")
 def luu_file_import(payload: LuuDanhSachRequest):
     """Lưu danh sách câu hỏi đã duyệt sau bước xem trước file import."""
+    if not payload.danh_sach:
+        raise HTTPException(
+            status_code=400,
+            detail="Danh sách câu hỏi cần lưu đang rỗng.",
+        )
+    if len(payload.danh_sach) > MAX_IMPORT_QUESTIONS:
+        raise HTTPException(
+            status_code=422,
+            detail=(
+                f"Chỉ cho phép lưu tối đa {MAX_IMPORT_QUESTIONS} câu hỏi mỗi lần "
+                f"(nhận được {len(payload.danh_sach)} câu)."
+            ),
+        )
+
     try:
         return import_data.luu_nhieu_cau(
             payload.danh_sach,

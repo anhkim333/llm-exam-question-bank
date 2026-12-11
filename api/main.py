@@ -10,7 +10,7 @@ from fastapi.responses import JSONResponse
 
 from api.routes_m1 import router as router_m1
 from api.routes_m2 import router as router_m2
-from application import embed
+from core import embed
 
 logger = logging.getLogger(__name__)
 

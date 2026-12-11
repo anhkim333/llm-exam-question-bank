@@ -4,8 +4,8 @@ import logging
 from dataclasses import asdict, dataclass, field
 from typing import Any, Callable
 
-from application.clean import clean_question
-from application.sts_rules import kiem_tra_bay
+from core.clean import clean_question
+from core.sts_processing.sts_rules import kiem_tra_bay
 
 logger = logging.getLogger(__name__)
 
@@ -95,7 +95,7 @@ class PhuThuoc:
 
 
 def tao_phu_thuoc_that() -> PhuThuoc:
-    from application import db, embed
+    from core import db, embed
 
     return PhuThuoc(
         tim_theo_hash=db.find_by_hash,

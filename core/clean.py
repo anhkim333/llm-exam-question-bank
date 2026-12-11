@@ -28,17 +28,13 @@ _BANG_DAU_OA: dict[str, str] = {"à": "òa", "á": "óa", "ả": "ỏa", "ã": "
 _BANG_DAU_OE: dict[str, str] = {"è": "òe", "é": "óe", "ẻ": "ỏe", "ẽ": "õe", "ẹ": "ọe"}
 _BANG_DAU_UY: dict[str, str] = {"ỳ": "ùy", "ý": "úy", "ỷ": "ủy", "ỹ": "ũy", "ỵ": "ụy"}
 
-_MAU_TIEN_TO_CHU = re.compile(
-    r"^(câu\s*hỏi|cau\s*hoi|câu|cau|bài|bai)\s*\d+\s*(:|\.(?!\d)|\))\s*",
-    re.IGNORECASE,
-)
+_MAU_TIEN_TO_CHU = re.compile(r"^(câu\s*hỏi|cau\s*hoi|câu|cau|bài|bai)\s*\d+\s*(:|\.(?!\d)|\))\s*",re.IGNORECASE,)
 _MAU_TIEN_TO_SO = re.compile(r"^\d+\s*[.)]\s+")
 _MAU_DAU_MOI = re.compile(r"(?:o([àáảãạ])|o([èéẻẽẹ])|(?<!q)u([ỳýỷỹỵ]))(?![\w])")
 _MAU_CHUONG_SO = re.compile(r"^(?:chuong|ch\.?|chapter|bai|phan)\s*(\d+)\b", re.IGNORECASE)
-_MAU_BLOOM_SO = re.compile(
-    r"^(?:(?:muc(?:\s*do)?|level|bloom|b)\s*[:=\-]?)?\s*([1-4])(?:\s*[-:.)].*)?$"
-)
+_MAU_BLOOM_SO = re.compile(r"^(?:(?:muc(?:\s*do)?|level|bloom|b)\s*[:=\-]?)?\s*([1-4])(?:\s*[-:.)].*)?$")
 _MAU_CLO = re.compile(r"\b(?:clo|cdr|lo)\s*(\d+)\b", re.IGNORECASE)
+
 _MAU_TIEN_TO_DAP_AN = re.compile(
     r"^(?:dap\s*an(?:\s*dung)?|phuong\s*an(?:\s*dung)?|lua\s*chon|cau|chon|"
     r"answer|correct(?:\s*answer)?|key)\s*[:=\-]?\s*",

@@ -1,14 +1,16 @@
 from __future__ import annotations
+
 import io
 import re
 import zipfile
 from pathlib import Path
 from typing import Any, BinaryIO
 from xml.etree import ElementTree
+
 import openpyxl
 from openpyxl.utils.exceptions import InvalidFileException
 
-from application.clean import (
+from core.clean import (
     CAC_LUA_CHON,
     bo_dau_thuong,
     chuan_hoa_khoa_cot,
@@ -180,7 +182,7 @@ def _gom_khoi_cau_word(cac_dong: list[str]) -> list[tuple[str, list[str]]]:
     return cac_khoi
 
 
-def _phan_tich_khoi_word(stt: str, dong_cau: list[str]) -> tuple[dict[str, Any] | None, str | None]:
+def _phan_tich_khoi_word(ma_cau: str, dong_cau: list[str]) -> tuple[dict[str, Any] | None, str | None]:
     dong_de: list[str] = []
     lua_chon = {nhan: "" for nhan in CAC_LUA_CHON}
     dap_an, da_sao = "", ""
@@ -206,10 +208,10 @@ def _phan_tich_khoi_word(stt: str, dong_cau: list[str]) -> tuple[dict[str, Any] 
             the[khoa] = gia_tri.strip()
     noi_dung = _MAU_THE.sub("", van_de).strip()
     if not noi_dung:
-        return None, f"Câu {stt}: thiếu nội dung câu hỏi."
+        return None, f"Câu {ma_cau}: thiếu nội dung câu hỏi."
 
     return _tao_ban_ghi(
-        f"word_cau_{stt}",
+        f"word_cau_{ma_cau}",
         noi_dung,
         lua_chon,
         chuong=the["chuong"],
@@ -281,18 +283,18 @@ def doc_word_upload(
 
     ket_qua: list[dict[str, Any]] = []
     loi: list[str] = []
-    for stt, bang in enumerate(tai_lieu.tables, start=1):
+    for stt_bang, bang in enumerate(tai_lieu.tables, start=1):
         cac_dong = [tuple(o.text.strip() for o in hang.cells) for hang in bang.rows]
         if tim := _tim_dong_tieu_de(cac_dong, so_dong_quet=5, anh_xa_cot=anh_xa_cot):
-            kq_b, loi_b = _doc_bang_du_lieu(cac_dong, tim[0], tim[1], tien_to_nguon=f"word_bang_{stt}")
+            kq_b, loi_b = _doc_bang_du_lieu(cac_dong, tim[0], tim[1], tien_to_nguon=f"word_bang_{stt_bang}")
             ket_qua.extend(kq_b)
             loi.extend(loi_b)
 
     cac_dong_van = [
         dong.strip() for doan in tai_lieu.paragraphs for dong in doan.text.splitlines() if dong.strip()
     ]
-    for stt, dong_cau in _gom_khoi_cau_word(cac_dong_van):
-        ban_ghi, bao_loi = _phan_tich_khoi_word(stt, dong_cau)
+    for ma_cau, dong_cau in _gom_khoi_cau_word(cac_dong_van):
+        ban_ghi, bao_loi = _phan_tich_khoi_word(ma_cau, dong_cau)
         if ban_ghi is not None:
             ket_qua.append(ban_ghi)
         elif bao_loi is not None:

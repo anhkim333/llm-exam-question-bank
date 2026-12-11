@@ -7,7 +7,7 @@ from collections import Counter, defaultdict
 from dataclasses import asdict, dataclass, field
 from typing import Any, Callable
 
-from application.clean import (
+from core.clean import (
     CAC_LUA_CHON,
     bo_dau_thuong,
     chuan_hoa_clo,
@@ -107,7 +107,7 @@ class PhuThuocSinhDe:
 
 
 def tao_phu_thuoc_that() -> PhuThuocSinhDe:
-    from application import db
+    from core import db
 
     return PhuThuocSinhDe(
         lay_ung_vien=db.get_exam_candidates,
