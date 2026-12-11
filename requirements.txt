@@ -1,0 +1,12 @@
+sentence-transformers
+pyvi
+numpy
+psycopg2-binary
+pgvector
+python-dotenv
+openpyxl
+pytest
+fastapi
+uvicorn
+python-multipart
+python-docx

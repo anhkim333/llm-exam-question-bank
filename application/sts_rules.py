@@ -1,0 +1,143 @@
+from __future__ import annotations
+
+import re
+import unicodedata
+
+TU_PHU_DINH: tuple[str, ...] = (
+    "không bắt buộc",
+    "không phải",
+    "ngoại trừ",
+    "không",
+    "chưa",
+)
+
+CUM_TU_LOAI_TRU: tuple[str, ...] = ("không gian",)
+
+NHOM_DOI_LAP: tuple[tuple[str, tuple[tuple[str, ...], ...]], ...] = (
+    ("đúng/sai", (("đúng",), ("sai",))),
+    ("tăng dần/giảm dần", (("tăng dần",), ("giảm dần",))),
+    ("lớn nhất/nhỏ nhất", (("lớn nhất",), ("nhỏ nhất",))),
+    ("chiều rộng(BFS)/chiều sâu(DFS)", (("chiều rộng", "bfs"), ("chiều sâu", "dfs"))),
+    ("LIFO/FIFO", (("lifo",), ("fifo",))),
+    ("tốt nhất/xấu nhất", (("tốt nhất",), ("xấu nhất",))),
+    (
+        "tiền thứ tự/trung thứ tự/hậu thứ tự",
+        (
+            ("tiền thứ tự", "preorder", "pre-order", "nlr"),
+            ("trung thứ tự", "inorder", "in-order", "lnr"),
+            ("hậu thứ tự", "postorder", "post-order", "lrn"),
+        ),
+    ),
+)
+
+
+def _bien_dich_tu(tu: str) -> re.Pattern[str]:
+    phan = r"\s+".join(re.escape(p) for p in tu.split())
+    return re.compile(rf"(?<!\w){phan}(?!\w)")
+
+
+_MAU_LOAI_TRU: tuple[re.Pattern[str], ...] = tuple(
+    _bien_dich_tu(cum) for cum in CUM_TU_LOAI_TRU
+)
+_MAU_PHU_DINH: tuple[tuple[str, re.Pattern[str]], ...] = tuple(
+    (tu, _bien_dich_tu(tu)) for tu in TU_PHU_DINH
+)
+_MAU_DOI_LAP: tuple[
+    tuple[str, tuple[tuple[str, tuple[re.Pattern[str], ...]], ...]], ...
+] = tuple(
+    (
+        ten,
+        tuple(
+            (dong_nghia[0], tuple(_bien_dich_tu(tu) for tu in dong_nghia))
+            for dong_nghia in cac_phuong_an
+        ),
+    )
+    for ten, cac_phuong_an in NHOM_DOI_LAP
+)
+
+MAU_SO = re.compile(r"(?<![\w.])\d+(?:\.\d+)?(?!\w)")
+
+
+def _chuan_hoa(van_ban: str) -> str:
+    return " ".join(unicodedata.normalize("NFC", van_ban).casefold().split())
+
+
+def _tim_phu_dinh(van_ban_chuan: str) -> list[str]:
+    text = van_ban_chuan
+    for mau_loai_tru in _MAU_LOAI_TRU:
+        text = mau_loai_tru.sub(" ", text)
+
+    tim_thay: list[str] = []
+    for tu, mau in _MAU_PHU_DINH:
+        if mau.search(text):
+            tim_thay.append(tu)
+            text = mau.sub(" ", text)
+    return tim_thay
+
+
+def _phuong_an_xuat_hien(
+    van_ban_chuan: str,
+    cac_phuong_an: tuple[tuple[str, tuple[re.Pattern[str], ...]], ...],
+) -> set[int]:
+    return {
+        i
+        for i, (_, cac_mau) in enumerate(cac_phuong_an)
+        if any(mau.search(van_ban_chuan) for mau in cac_mau)
+    }
+
+
+def _chuan_hoa_so(chuoi_so: str) -> str:
+    phan_nguyen, _, phan_le = chuoi_so.partition(".")
+    phan_nguyen = phan_nguyen.lstrip("0") or "0"
+    phan_le = phan_le.rstrip("0")
+    return f"{phan_nguyen}.{phan_le}" if phan_le else phan_nguyen
+
+
+def _trich_so(van_ban: str) -> set[str]:
+    return {_chuan_hoa_so(s) for s in MAU_SO.findall(van_ban)}
+
+
+def _canh_bao_phu_dinh(a_chuan: str, b_chuan: str) -> list[str]:
+    phu_dinh_a, phu_dinh_b = _tim_phu_dinh(a_chuan), _tim_phu_dinh(b_chuan)
+    if bool(phu_dinh_a) == bool(phu_dinh_b):
+        return []
+    ben_co, tu = ("A", phu_dinh_a) if phu_dinh_a else ("B", phu_dinh_b)
+    return [f"Lệch phủ định: chỉ câu {ben_co} có «{', '.join(tu)}»"]
+
+
+def _canh_bao_doi_lap(a_chuan: str, b_chuan: str) -> list[str]:
+    ket_qua: list[str] = []
+    for ten, cac_phuong_an in _MAU_DOI_LAP:
+        co_a = _phuong_an_xuat_hien(a_chuan, cac_phuong_an)
+        co_b = _phuong_an_xuat_hien(b_chuan, cac_phuong_an)
+        chi_a, chi_b = co_a - co_b, co_b - co_a
+        if chi_a and chi_b:
+            tu_a = "/".join(cac_phuong_an[i][0] for i in sorted(chi_a))
+            tu_b = "/".join(cac_phuong_an[i][0] for i in sorted(chi_b))
+            ket_qua.append(
+                f"Lệch cặp đối lập «{ten}»: câu A có «{tu_a}», câu B có «{tu_b}»"
+            )
+    return ket_qua
+
+
+def _canh_bao_so_lieu(cau_a: str, cau_b: str) -> list[str]:
+    so_a, so_b = _trich_so(cau_a), _trich_so(cau_b)
+    if not so_a or not so_b or so_a == so_b:
+        return []
+    chi_a = ", ".join(sorted(so_a - so_b, key=float)) or "-"
+    chi_b = ", ".join(sorted(so_b - so_a, key=float)) or "-"
+    return [f"Lệch số liệu: chỉ câu A có [{chi_a}], chỉ câu B có [{chi_b}]"]
+
+
+def kiem_tra_bay(cau_a: str, cau_b: str) -> list[str]:
+    for ten, gia_tri in (("cau_a", cau_a), ("cau_b", cau_b)):
+        if not isinstance(gia_tri, str):
+            raise TypeError(
+                f"{ten} phải là chuỗi (str), nhưng nhận được: {type(gia_tri).__name__}"
+            )
+    a_chuan, b_chuan = _chuan_hoa(cau_a), _chuan_hoa(cau_b)
+    return (
+        _canh_bao_phu_dinh(a_chuan, b_chuan)
+        + _canh_bao_doi_lap(a_chuan, b_chuan)
+        + _canh_bao_so_lieu(cau_a, cau_b)
+    )
