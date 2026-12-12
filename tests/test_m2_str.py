@@ -110,3 +110,14 @@ def test_tim_kiem_lien_quan_tham_so_sai_bao_loi() -> None:
         str_service.tim_kiem_lien_quan("BFS", top_k=0, phu_thuoc=pt)
     with pytest.raises(ValueError):
         str_service.tim_kiem_lien_quan("BFS", bloom_muc_tieu=5, phu_thuoc=pt)
+
+def test_api_main_import_khong_loi_va_khong_trung_route() -> None:
+    from api.main import app
+
+    cac_route = [
+        (r.path, tuple(sorted(r.methods or ())))
+        for r in app.routes
+        if hasattr(r, "methods") and r.path.startswith("/api/")
+    ]
+    assert ("/api/tim-kiem", ("POST",)) in cac_route
+    assert len(cac_route) == len(set(cac_route))

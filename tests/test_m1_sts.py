@@ -61,6 +61,12 @@ def test_sts_rules_bat_bay_va_loai_tru_khong_gian() -> None:
             "Mảng có 10 phần tử cần bao nhiêu phép so sánh?",
         )
     )
+    assert sts_rules.canh_bao_dap_an_mcq("O(1)", "o(1)") == []
+    assert sts_rules.canh_bao_dap_an_mcq("Hàng đợi", "Hàng đợi (Queue)") == []
+    assert any(
+        "Khác đáp án đúng MCQ" in r
+        for r in sts_rules.canh_bao_dap_an_mcq("O(1)", "O(n)")
+    )
 
 
 def test_sts_trung_hash_khong_goi_embed() -> None:
@@ -77,7 +83,7 @@ def test_sts_trung_hash_khong_goi_embed() -> None:
         return 99
 
     pt = sts.PhuThuoc(
-        tim_theo_hash=lambda _: {
+        tim_theo_hash=lambda *_: {
             "ma_cau_hoi": 7,
             "noi_dung": "Stack là gì?",
             "ma_mon_hoc": "DSA",
@@ -94,9 +100,9 @@ def test_sts_trung_hash_khong_goi_embed() -> None:
     assert kq.ma_lich_su == 99 and len(logs) == 1
 
 
-def test_sts_ha_bac_khi_dinh_bay_va_bo_qua_id() -> None:
+def test_sts_ha_bac_khi_dinh_bay_va_khac_dap_an_mcq() -> None:
     pt = sts.PhuThuoc(
-        tim_theo_hash=lambda _: None,
+        tim_theo_hash=lambda *_: None,
         ma_hoa=lambda _: [1.0],
         tim_top_k=lambda *a, **k: [
             {"ma_cau_hoi": 1, "noi_dung": "Bỏ qua chính nó", "diem_tuong_dong": 0.99},
@@ -126,6 +132,31 @@ def test_sts_ha_bac_khi_dinh_bay_va_bo_qua_id() -> None:
     assert kq.thuat_toan == sts.THUAT_TOAN_COSINE_RULE
     assert kq.ung_vien[0].can_xem_ky is True
     assert kq.ung_vien[0].ket_luan_tho == sts.TRUNG
+
+    pt_mcq = sts.PhuThuoc(
+        tim_theo_hash=lambda *_: {
+            "ma_cau_hoi": 20,
+            "noi_dung": "Phát biểu nào sau đây đúng về cây AVL?",
+            "ma_mon_hoc": "DSA",
+            "dap_an": {
+                "loai_cau": "MCQ",
+                "dap_an_dung": "A",
+                "lua_chon": {"A": "Cân bằng độ cao", "B": "Không cân bằng"},
+            },
+        },
+        ma_hoa=lambda _: [1.0],
+        tim_top_k=lambda *a, **k: [],
+        ghi_log_trung=lambda **_: 101,
+    )
+    kq_mcq = sts.kiem_tra_trung(
+        "Phát biểu nào sau đây đúng về cây AVL?",
+        "DSA",
+        dap_an_dung_moi="Độ phức tạp tìm kiếm O(log n)",
+        phu_thuoc=pt_mcq,
+    )
+    assert kq_mcq.ket_luan == sts.NGHI_TRUNG
+    assert kq_mcq.thuat_toan == sts.THUAT_TOAN_HASH_RULE
+    assert any("Khác đáp án đúng MCQ" in r for r in kq_mcq.ung_vien[0].ly_do_bay)
 
 
 def test_reader_doc_excel_va_word_phan_biet_mcq_essay() -> None:
