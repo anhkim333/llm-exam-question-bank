@@ -32,6 +32,15 @@ CREATE TABLE cau_hoi (
     trang_thai      BOOLEAN      NOT NULL DEFAULT TRUE
 );
 
+CREATE TABLE de_thi (
+    ma_de_thi         VARCHAR(30)  PRIMARY KEY,
+    ma_mon_hoc        VARCHAR(20)  NOT NULL REFERENCES mon_hoc(ma_mon_hoc),
+    tieu_de           VARCHAR(200) NOT NULL,
+    thoi_gian_lam_bai INT          NOT NULL,
+    tong_so_cau       INT          NOT NULL,
+    ngay_tao          TIMESTAMPTZ  NOT NULL DEFAULT now()
+);
+
 CREATE TABLE IF NOT EXISTS chi_tiet_de_thi (
     ma_de_thi  VARCHAR(30) NOT NULL REFERENCES de_thi(ma_de_thi) ON DELETE CASCADE,
     ma_cau_hoi BIGINT      NOT NULL REFERENCES cau_hoi(ma_cau_hoi),
@@ -52,15 +61,6 @@ CREATE UNIQUE INDEX uq_cau_hoi_ma_bam
 
 CREATE INDEX idx_cau_hoi_vector
     ON cau_hoi USING hnsw (vector_noi_dung vector_cosine_ops);
-
-CREATE TABLE de_thi (
-    ma_de_thi         VARCHAR(30)  PRIMARY KEY,
-    ma_mon_hoc        VARCHAR(20)  NOT NULL REFERENCES mon_hoc(ma_mon_hoc),
-    tieu_de           VARCHAR(200) NOT NULL,
-    thoi_gian_lam_bai INT          NOT NULL,
-    tong_so_cau       INT          NOT NULL,
-    ngay_tao          TIMESTAMPTZ  NOT NULL DEFAULT now()
-);
 
 CREATE TABLE lich_su_kiem_tra_trung (
     ma_lich_su         BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
