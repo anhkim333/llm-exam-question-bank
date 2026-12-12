@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from typing import Any
+
 from fastapi import APIRouter, File, Form, HTTPException, UploadFile
 
 from api.schemas import (
@@ -9,6 +11,7 @@ from api.schemas import (
     MonHocPayload,
 )
 from core import db
+from core.clean import chuan_hoa_dap_an_mcq
 from core.ingestion import import_data, reader
 from core.sts_processing import sts
 
@@ -16,6 +19,20 @@ router = APIRouter(prefix="/api", tags=["Module 1 - Nhập liệu & Kiểm tra t
 
 MAX_IMPORT_BYTES = 15 * 1024 * 1024  # 15 MB
 MAX_IMPORT_QUESTIONS = 1000
+
+
+def _trich_dap_an_mcq(cau: dict[str, Any]) -> str:
+    """Lấy nội dung chữ của phương án đúng nếu câu đọc từ file là MCQ hợp lệ."""
+    if cau.get("loai_cau") != "MCQ":
+        return ""
+    lc = cau.get("lua_chon")
+    if not isinstance(lc, dict):
+        return ""
+    try:
+        ky_tu = chuan_hoa_dap_an_mcq(cau.get("dap_an"), lc)
+    except ValueError:
+        return ""
+    return str(lc.get(ky_tu) or "").strip()
 
 
 @router.get("/tong-quan")
@@ -51,6 +68,7 @@ def kiem_tra_trung_cau_hoi(payload: KiemTraTrungRequest):
             top_k=payload.top_k,
             ghi_log=payload.ghi_log,
             ma_cau_hoi_bo_qua=payload.ma_cau_hoi_bo_qua,
+            dap_an_dung_moi=payload.dap_an_dung_noi_dung,
         )
         return kq.to_dict()
     except ValueError as err:
@@ -113,6 +131,7 @@ def xem_truoc_file_import(
                     ma_mon_hoc,
                     top_k=3,
                     ghi_log=False,
+                    dap_an_dung_moi=_trich_dap_an_mcq(cau),
                 ).to_dict()
             except ValueError:
                 sts_info = None

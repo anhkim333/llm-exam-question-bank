@@ -1,5 +1,7 @@
 from __future__ import annotations
+
 from typing import Any, Literal
+
 from pydantic import BaseModel, Field, field_validator
 
 
@@ -59,6 +61,7 @@ class KiemTraTrungRequest(BaseModel):
     top_k: int = Field(default=10, ge=1, le=20)
     ghi_log: bool = Field(default=True)
     ma_cau_hoi_bo_qua: int | None = Field(default=None, ge=1)
+    dap_an_dung_noi_dung: str = Field(default="", max_length=1000)
 
     @field_validator("noi_dung", "ma_mon_hoc")
     @classmethod

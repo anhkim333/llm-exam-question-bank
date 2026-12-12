@@ -56,7 +56,7 @@ CREATE INDEX IF NOT EXISTS idx_de_thi_mon_ngay
     ON de_thi (ma_mon_hoc, ngay_tao DESC);
 
 CREATE UNIQUE INDEX uq_cau_hoi_ma_bam
-    ON cau_hoi (ma_bam)
+    ON cau_hoi (ma_chuong, ma_bam)
     WHERE trang_thai = TRUE;
 
 CREATE INDEX idx_cau_hoi_vector

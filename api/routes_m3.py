@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import re
 from datetime import datetime
-from typing import Any, Literal,Annotated
+from typing import Any, Literal, Annotated
 
 import psycopg2
 from fastapi import APIRouter, HTTPException, Query
@@ -133,8 +133,6 @@ def luu_de_thi(payload: LuuDeThiRequest) -> dict[str, Any]:
             status_code=400, detail=f"Vi phạm ràng buộc dữ liệu khi lưu đề: {err}"
         ) from err
 
-
-@router.get("/de-thi")
 @router.get("/de-thi")
 def danh_sach_de_thi(
     ma_mon_hoc: Annotated[str | None, Query(max_length=20)] = None,
@@ -163,7 +161,6 @@ def xoa_de_thi(ma_de_thi: str) -> dict[str, Any]:
     return {"da_xoa": True, "ma_de_thi": ma_de_thi}
 
 
-@router.get("/de-thi/{ma_de_thi}/xuat")
 @router.get("/de-thi/{ma_de_thi}/xuat")
 def xuat_de_da_luu(
     ma_de_thi: str,

@@ -82,12 +82,17 @@ def _db_cursor():
         conn.close()
 
 
-def find_by_hash(ma_bam: str) -> dict | None:
-    """Tìm câu hỏi đang hoạt động trùng mã băm SHA-256, kèm metadata học thuật."""
-    if not isinstance(ma_bam, str) or len(ma_bam) != 64:
-        raise ValueError("ma_bam phải là chuỗi SHA-256 đúng 64 ký tự.")
+def find_by_hash(ma_bam: str, ma_mon_hoc: str | None = None) -> dict | None:
+    """Tìm câu hỏi đang hoạt động trùng mã băm SHA-256 (lọc theo học phần nếu truyền)."""
+    _validate_hash(ma_bam)
 
-    sql = """
+    where_clauses = ["ch.ma_bam = %s", "ch.trang_thai = TRUE"]
+    params: list = [ma_bam]
+    if ma_mon_hoc and ma_mon_hoc.strip():
+        where_clauses.append("c.ma_mon_hoc = %s")
+        params.append(ma_mon_hoc.strip())
+
+    sql = f"""
         SELECT
             ch.ma_cau_hoi,
             ch.ma_chuong,
@@ -102,11 +107,11 @@ def find_by_hash(ma_bam: str) -> dict | None:
         FROM cau_hoi ch
         LEFT JOIN chuong c ON ch.ma_chuong = c.ma_chuong
         LEFT JOIN muc_do_bloom b ON ch.ma_muc_do = b.ma_muc_do
-        WHERE ch.ma_bam = %s AND ch.trang_thai = TRUE
+        WHERE {' AND '.join(where_clauses)}
         LIMIT 1
     """
     with _db_cursor() as cur:
-        cur.execute(sql, (ma_bam,))
+        cur.execute(sql, params)
         row = cur.fetchone()
 
     if row is None:
