@@ -1,5 +1,7 @@
 from __future__ import annotations
+
 from typing import Any
+
 import numpy as np
 import psycopg2
 
@@ -71,6 +73,7 @@ def _chen_ban_ghi(
     ban_ghi: dict[str, Any],
     ma_chuong: int,
     vec: np.ndarray,
+    ma_mon_hoc: str = "",
 ) -> dict[str, Any]:
     """Chèn 1 câu hỏi vào PostgreSQL và bắt gọn lỗi trùng hash (23505)."""
     try:
@@ -86,7 +89,7 @@ def _chen_ban_ghi(
         return {"trang_thai": "DA_LUU", "ma_cau_hoi": ma_moi}
     except psycopg2.IntegrityError as err:
         if err.pgcode == "23505":
-            trung = find_by_hash(ban_ghi["ma_bam"])
+            trung = find_by_hash(ban_ghi["ma_bam"], ma_mon_hoc or None)
             return {
                 "trang_thai": "TRUNG_HASH",
                 "ma_cau_hoi": trung["ma_cau_hoi"] if trung else None,
@@ -97,13 +100,13 @@ def _chen_ban_ghi(
 def luu_mot_cau(du_lieu: dict[str, Any], ma_mon_hoc: str) -> dict[str, Any]:
     """Lưu 1 câu từ Nguồn 1: chuẩn hóa -> kiểm tra hash -> tìm/tạo chương -> embed -> lưu."""
     ban_ghi = chuan_hoa_du_lieu_cau_hoi(du_lieu)
-    trung = find_by_hash(ban_ghi["ma_bam"])
+    trung = find_by_hash(ban_ghi["ma_bam"], ma_mon_hoc)
     if trung is not None:
         return {"trang_thai": "TRUNG_HASH", "ma_cau_hoi": trung["ma_cau_hoi"]}
 
     ma_chuong = find_or_create_chapter(ma_mon_hoc, ban_ghi["chuong"])
     vec = embed_one(ban_ghi["noi_dung"])
-    return _chen_ban_ghi(ban_ghi, ma_chuong, vec)
+    return _chen_ban_ghi(ban_ghi, ma_chuong, vec, ma_mon_hoc)
 
 
 def luu_nhieu_cau(
@@ -132,7 +135,7 @@ def luu_nhieu_cau(
             thong_ke["loi"].append(f"{nhan}: {err}")
             continue
 
-        if bg["ma_bam"] in da_thay or find_by_hash(bg["ma_bam"]) is not None:
+        if bg["ma_bam"] in da_thay or find_by_hash(bg["ma_bam"], ma_mon_hoc) is not None:
             thong_ke["trung_hash"] += 1
             continue
         da_thay.add(bg["ma_bam"])
@@ -159,7 +162,7 @@ def luu_nhieu_cau(
     vectors = embed_many([bg["noi_dung"] for _, bg, _ in san_sang])
     for (nhan, bg, ma_chuong), vec in zip(san_sang, vectors):
         try:
-            kq = _chen_ban_ghi(bg, ma_chuong, vec)
+            kq = _chen_ban_ghi(bg, ma_chuong, vec, ma_mon_hoc)
             if kq["trang_thai"] == "DA_LUU":
                 thong_ke["da_luu"] += 1
             else:

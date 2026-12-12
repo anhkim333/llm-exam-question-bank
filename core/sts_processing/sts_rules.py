@@ -141,3 +141,20 @@ def kiem_tra_bay(cau_a: str, cau_b: str) -> list[str]:
         + _canh_bao_doi_lap(a_chuan, b_chuan)
         + _canh_bao_so_lieu(cau_a, cau_b)
     )
+
+
+def _chuan_hoa_dap_an_ngan(van_ban: str) -> str:
+    return re.sub(r"[^\w]+", "", _chuan_hoa(van_ban))
+
+
+def canh_bao_dap_an_mcq(dap_an_moi: str, dap_an_kho: str) -> list[str]:
+    """Cảnh báo khi hai câu MCQ có nội dung đáp án đúng khác hẳn nhau."""
+    a, b = _chuan_hoa_dap_an_ngan(dap_an_moi), _chuan_hoa_dap_an_ngan(dap_an_kho)
+    if not a or not b or a == b:
+        return []
+    ngan, dai = (a, b) if len(a) <= len(b) else (b, a)
+    if len(ngan) >= 4 and ngan in dai:
+        return []
+    return [
+        f"Khác đáp án đúng MCQ: mới «{dap_an_moi.strip()}» vs kho «{dap_an_kho.strip()}»"
+    ]

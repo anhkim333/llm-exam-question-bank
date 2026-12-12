@@ -5,7 +5,7 @@ from dataclasses import asdict, dataclass, field
 from typing import Any, Callable
 
 from core.clean import clean_question
-from core.sts_processing.sts_rules import kiem_tra_bay
+from core.sts_processing.sts_rules import canh_bao_dap_an_mcq, kiem_tra_bay
 
 logger = logging.getLogger(__name__)
 
@@ -19,6 +19,7 @@ NGUONG_TRUNG_MAC_DINH = 0.85
 NGUONG_NGHI_TRUNG_MAC_DINH = 0.65
 
 THUAT_TOAN_HASH = "HASH"
+THUAT_TOAN_HASH_RULE = "HASH_RULE"
 THUAT_TOAN_COSINE = "COSINE"
 THUAT_TOAN_COSINE_RULE = "COSINE_RULE"
 
@@ -54,6 +55,18 @@ def _trich_metadata(dong: dict[str, Any], ma_mon_hoc: str) -> dict[str, Any]:
     }
 
 
+def _lay_noi_dung_dap_an_mcq(dap_an: Any) -> str:
+    if not isinstance(dap_an, dict):
+        return ""
+    if str(dap_an.get("loai_cau") or "").upper() != "MCQ":
+        return ""
+    ky_tu = str(dap_an.get("dap_an_dung") or "").strip().upper()
+    lua_chon = dap_an.get("lua_chon")
+    if isinstance(lua_chon, dict) and ky_tu in lua_chon:
+        return str(lua_chon.get(ky_tu) or "").strip()
+    return ""
+
+
 @dataclass
 class UngVien:
     ma_cau_hoi: int
@@ -87,7 +100,7 @@ class KetQuaKiemTra:
 
 @dataclass(frozen=True)
 class PhuThuoc:
-    tim_theo_hash: Callable[[str], dict[str, Any] | None]
+    tim_theo_hash: Callable[..., dict[str, Any] | None]
     ma_hoa: Callable[[str], Any]
     tim_top_k: Callable[..., list[dict[str, Any]]]
     ghi_log_trung: Callable[..., int]
@@ -147,10 +160,15 @@ def danh_gia_ung_vien(
     nguong_nghi_trung: float = NGUONG_NGHI_TRUNG_MAC_DINH,
     *,
     ma_mon_hoc: str = "",
+    dap_an_dung_moi: str = "",
 ) -> UngVien:
     diem = _ep_cosine(ung_vien_tho["diem_tuong_dong"])
     ket_luan_tho = phan_loai(diem, nguong_trung, nguong_nghi_trung)
     ly_do = kiem_tra_bay(cau_moi, ung_vien_tho["noi_dung"]) if ket_luan_tho != MOI else []
+    if ket_luan_tho != MOI and dap_an_dung_moi:
+        ly_do = ly_do + canh_bao_dap_an_mcq(
+            dap_an_dung_moi, _lay_noi_dung_dap_an_mcq(ung_vien_tho.get("dap_an"))
+        )
     ket_luan, can_xem_ky = ap_hau_kiem(ket_luan_tho, ly_do)
     meta = _trich_metadata(ung_vien_tho, ma_mon_hoc)
     return UngVien(
@@ -170,21 +188,33 @@ def _ket_qua_tu_hash(
     cau_sach: str,
     cau_trung: dict[str, Any],
     ma_mon_hoc: str = "",
+    dap_an_dung_moi: str = "",
 ) -> KetQuaKiemTra:
     meta = _trich_metadata(cau_trung, ma_mon_hoc)
+    ly_do = (
+        canh_bao_dap_an_mcq(
+            dap_an_dung_moi, _lay_noi_dung_dap_an_mcq(cau_trung.get("dap_an"))
+        )
+        if dap_an_dung_moi
+        else []
+    )
+    ket_luan, can_xem_ky = ap_hau_kiem(TRUNG, ly_do)
+    thuat_toan = THUAT_TOAN_HASH_RULE if ly_do else THUAT_TOAN_HASH
     ung_vien = UngVien(
         ma_cau_hoi=int(cau_trung["ma_cau_hoi"]),
         noi_dung=cau_trung["noi_dung"],
         diem_cosine=1.0,
-        ket_luan=TRUNG,
+        ket_luan=ket_luan,
         ket_luan_tho=TRUNG,
+        can_xem_ky=can_xem_ky,
+        ly_do_bay=ly_do,
         phan_tram_tuong_dong=100.0,
         **meta,
     )
     return KetQuaKiemTra(
-        ket_luan=TRUNG,
+        ket_luan=ket_luan,
         trung_hash=True,
-        thuat_toan=THUAT_TOAN_HASH,
+        thuat_toan=thuat_toan,
         diem_cao_nhat=1.0,
         ung_vien=[ung_vien],
         noi_dung_da_lam_sach=cau_sach,
@@ -203,6 +233,7 @@ def _tim_ung_vien(
     nguong_trung: float,
     nguong_nghi_trung: float,
     ma_cau_hoi_bo_qua: int | None,
+    dap_an_dung_moi: str = "",
 ) -> list[UngVien]:
     vector = pt.ma_hoa(cau_sach)
     can_lay = top_k + (1 if ma_cau_hoi_bo_qua is not None else 0)
@@ -212,7 +243,12 @@ def _tim_ung_vien(
     ][:top_k]
     return [
         danh_gia_ung_vien(
-            cau_sach, d, nguong_trung, nguong_nghi_trung, ma_mon_hoc=ma_mon_hoc
+            cau_sach,
+            d,
+            nguong_trung,
+            nguong_nghi_trung,
+            ma_mon_hoc=ma_mon_hoc,
+            dap_an_dung_moi=dap_an_dung_moi,
         )
         for d in dong_tho
     ]
@@ -227,6 +263,7 @@ def kiem_tra_trung(
     nguong_nghi_trung: float = NGUONG_NGHI_TRUNG_MAC_DINH,
     ghi_log: bool = False,
     ma_cau_hoi_bo_qua: int | None = None,
+    dap_an_dung_moi: str = "",
     phu_thuoc: PhuThuoc | None = None,
 ) -> KetQuaKiemTra:
     if top_k < 1:
@@ -237,21 +274,28 @@ def kiem_tra_trung(
     cau = clean_question(noi_dung_moi)
     cau_sach = cau["clean_text"]
 
-    cau_trung = pt.tim_theo_hash(cau["content_hash"])
+    cau_trung = pt.tim_theo_hash(cau["content_hash"], ma_mon_hoc)
     if cau_trung is not None and int(cau_trung["ma_cau_hoi"]) != ma_cau_hoi_bo_qua:
-        ket_qua = _ket_qua_tu_hash(cau_sach, cau_trung, ma_mon_hoc)
+        ket_qua = _ket_qua_tu_hash(cau_sach, cau_trung, ma_mon_hoc, dap_an_dung_moi)
         if ghi_log:
             ket_qua.ma_lich_su = pt.ghi_log_trung(
                 noi_dung_kiem_tra=cau_sach,
                 ma_cau_hoi_trung=int(cau_trung["ma_cau_hoi"]),
                 diem_tuong_dong=1.0,
-                thuat_toan_su_dung=THUAT_TOAN_HASH,
+                thuat_toan_su_dung=ket_qua.thuat_toan,
                 ma_cau_hoi_goc=ma_cau_hoi_bo_qua,
             )
         return ket_qua
 
     ung_vien = _tim_ung_vien(
-        pt, cau_sach, ma_mon_hoc, top_k, nguong_trung, nguong_nghi_trung, ma_cau_hoi_bo_qua
+        pt,
+        cau_sach,
+        ma_mon_hoc,
+        top_k,
+        nguong_trung,
+        nguong_nghi_trung,
+        ma_cau_hoi_bo_qua,
+        dap_an_dung_moi,
     )
     ket_luan = max(
         (u.ket_luan for u in ung_vien),
