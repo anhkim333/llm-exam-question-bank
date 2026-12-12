@@ -3,7 +3,7 @@ from __future__ import annotations
 from fastapi import APIRouter, HTTPException
 
 from api.schemas import TimKiemRequest
-from core.str_processing import str as str_service
+from core.modul_2 import str as str_service
 
 router = APIRouter(prefix="/api", tags=["Module 2 - Tìm kiếm liên quan (STR)"])
 

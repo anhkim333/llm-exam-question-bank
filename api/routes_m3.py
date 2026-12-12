@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import re
 from datetime import datetime
-from typing import Any, Literal,Annotated;
+from typing import Any, Literal,Annotated
 
 import psycopg2
 from fastapi import APIRouter, HTTPException, Query
