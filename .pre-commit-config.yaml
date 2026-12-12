@@ -18,7 +18,7 @@ repos:
     hooks:
       - id: pytest-offline
         name: pytest-offline
-        entry: .venv/Scripts/python.exe -m pytest tests/test_str.py tests/test_question_gen.py -q
+        entry: python -m pytest tests/ -q
         language: system
         pass_filenames: false
         always_run: true

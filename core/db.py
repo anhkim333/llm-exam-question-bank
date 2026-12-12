@@ -58,7 +58,7 @@ def get_connection():
     conn = psycopg2.connect(
         host=os.getenv("DB_HOST", "localhost"),
         port=os.getenv("DB_PORT", "5432"),
-        dbname=os.getenv("DB_NAME", "smart_question_bank"),
+        dbname=os.getenv("DB_NAME", "question_manager"),
         user=os.getenv("DB_USER", "postgres"),
         password=password,
     )
@@ -751,3 +751,99 @@ def delete_exam(ma_de_thi: str) -> bool:
     with _db_cursor() as cur:
         cur.execute("DELETE FROM de_thi WHERE ma_de_thi = %s", (ma_de,))
         return cur.rowcount > 0
+
+def get_overview() -> dict[str, int]:
+    """Đếm tổng số câu hỏi đang hoạt động và tổng số học phần."""
+    with _db_cursor() as cur:
+        cur.execute("SELECT COUNT(*) FROM cau_hoi WHERE trang_thai = TRUE")
+        tong_cau_hoi = int(cur.fetchone()[0])
+        cur.execute("SELECT COUNT(*) FROM mon_hoc")
+        tong_mon_hoc = int(cur.fetchone()[0])
+    return {"tong_cau_hoi": tong_cau_hoi, "tong_mon_hoc": tong_mon_hoc}
+
+
+def get_catalog(ma_mon_hoc: str | None = None) -> dict[str, list[dict]]:
+    """Lấy danh sách học phần (kèm số câu), chương và 4 mức Bloom cho UI."""
+    mon_loc = ma_mon_hoc.strip() if ma_mon_hoc and ma_mon_hoc.strip() else None
+    with _db_cursor() as cur:
+        cur.execute(
+            """
+            SELECT m.ma_mon_hoc, m.ten_mon_hoc, COUNT(ch.ma_cau_hoi) AS so_cau
+            FROM mon_hoc m
+            LEFT JOIN chuong c ON c.ma_mon_hoc = m.ma_mon_hoc
+            LEFT JOIN cau_hoi ch
+                ON ch.ma_chuong = c.ma_chuong AND ch.trang_thai = TRUE
+            GROUP BY m.ma_mon_hoc, m.ten_mon_hoc
+            ORDER BY m.ma_mon_hoc
+            """
+        )
+        mon_hoc = [
+            {"ma_mon_hoc": r[0], "ten_mon_hoc": r[1], "so_cau": int(r[2])}
+            for r in cur.fetchall()
+        ]
+
+        if mon_loc:
+            cur.execute(
+                """
+                SELECT ma_chuong, ma_mon_hoc, thu_tu, ten_chuong
+                FROM chuong
+                WHERE ma_mon_hoc = %s
+                ORDER BY thu_tu, ma_chuong
+                """,
+                (mon_loc,),
+            )
+        else:
+            cur.execute(
+                """
+                SELECT ma_chuong, ma_mon_hoc, thu_tu, ten_chuong
+                FROM chuong
+                ORDER BY ma_mon_hoc, thu_tu, ma_chuong
+                """
+            )
+        chuong = [
+            {
+                "ma_chuong": int(r[0]),
+                "ma_mon_hoc": r[1],
+                "thu_tu": int(r[2]),
+                "ten_chuong": r[3],
+            }
+            for r in cur.fetchall()
+        ]
+
+        cur.execute(
+            "SELECT ma_muc_do, ten_muc_do FROM muc_do_bloom ORDER BY ma_muc_do"
+        )
+        bloom = [
+            {"ma_muc_do": int(r[0]), "ten_muc_do": r[1]}
+            for r in cur.fetchall()
+        ]
+
+    return {"mon_hoc": mon_hoc, "chuong": chuong, "bloom": bloom}
+
+
+def create_subject(
+    ma_mon_hoc: str,
+    ten_mon_hoc: str,
+    mo_ta: str | None = None,
+) -> dict:
+    """Thêm một học phần mới vào bảng mon_hoc."""
+    ma = str(ma_mon_hoc or "").strip().upper().replace(" ", "")
+    ten = str(ten_mon_hoc or "").strip()
+    if not ma or not ten:
+        raise ValueError("Mã học phần và tên học phần không được để trống.")
+
+    try:
+        with _db_cursor() as cur:
+            cur.execute("SELECT 1 FROM mon_hoc WHERE ma_mon_hoc = %s", (ma,))
+            if cur.fetchone():
+                raise ValueError(f"Mã học phần '{ma}' đã tồn tại.")
+            cur.execute(
+                "INSERT INTO mon_hoc (ma_mon_hoc, ten_mon_hoc, mo_ta) VALUES (%s, %s, %s)",
+                (ma, ten, (mo_ta or "").strip() or None),
+            )
+    except psycopg2.IntegrityError as err:
+        if err.pgcode == "23505":
+            raise ValueError(f"Mã học phần '{ma}' đã tồn tại.") from err
+        raise
+
+    return {"ma_mon_hoc": ma, "ten_mon_hoc": ten, "so_cau": 0}
