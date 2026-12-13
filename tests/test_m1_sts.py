@@ -192,3 +192,45 @@ def test_reader_doc_excel_va_word_phan_biet_mcq_essay() -> None:
 
     with pytest.raises(ValueError):
         reader.doc_file_client(b"abc", "khong_ho_tro.xlsm")
+
+def test_mcq_cung_than_khac_dap_an_khac_hash_va_qua_duoc_sts() -> None:
+    m1 = clean_question("Phát biểu nào sau đây đúng về cây AVL?", "Cân bằng độ cao")
+    m2 = clean_question("Phát biểu nào sau đây đúng về cây AVL?", "Độ phức tạp tìm kiếm O(log n)")
+    m3 = clean_question("Câu 5: Phát biểu nào sau đây đúng về cây AVL?", "  cân bằng độ cao. ")
+    assert m1["content_hash"] != m2["content_hash"]
+    assert m1["content_hash"] == m3["content_hash"]
+
+    kho = {
+        m1["content_hash"]: {
+            "ma_cau_hoi": 10,
+            "noi_dung": m1["clean_text"],
+            "ma_mon_hoc": "DSA",
+            "dap_an": {
+                "loai_cau": "MCQ",
+                "dap_an_dung": "A",
+                "lua_chon": {"A": "Cân bằng độ cao", "B": "X", "C": "Y", "D": "Z"},
+            },
+        }
+    }
+    pt = sts.PhuThuoc(
+        tim_theo_hash=lambda h, *_: kho.get(h),
+        ma_hoa=lambda _: [1.0],
+        tim_top_k=lambda *a, **k: [
+            {
+                "ma_cau_hoi": 10,
+                "noi_dung": m1["clean_text"],
+                "diem_tuong_dong": 1.0,
+                "dap_an": kho[m1["content_hash"]]["dap_an"],
+            }
+        ],
+        ghi_log_trung=lambda **_: 1,
+    )
+    kq = sts.kiem_tra_trung(
+        "Phát biểu nào sau đây đúng về cây AVL?",
+        "DSA",
+        dap_an_dung_moi="Độ phức tạp tìm kiếm O(log n)",
+        phu_thuoc=pt,
+    )
+    assert kq.trung_hash is False
+    assert kq.ket_luan == sts.NGHI_TRUNG
+    assert kq.thuat_toan == sts.THUAT_TOAN_COSINE_RULE
