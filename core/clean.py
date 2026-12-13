@@ -13,17 +13,21 @@ BANG_BLOOM: dict[str, int] = {
     "2": 2, "hieu": 2, "thong hieu": 2, "understand": 2, "comprehension": 2, "trung binh": 2,
     "3": 3, "van dung": 3, "ap dung": 3, "apply": 3, "application": 3, "kha": 3,
     "4": 4, "van dung cao": 4, "phan tich": 4, "danh gia": 4, "sang tao": 4,
-    "analyze": 4, "analyse": 4, "evaluate": 4, "create": 4, "kho": 4, "nang cao": 4,}
+    "analyze": 4, "analyse": 4, "evaluate": 4, "create": 4, "kho": 4, "nang cao": 4,
+}
 
-_NHOM_MCQ: set[str] = {"mcq", "tracnghiem", "tn", "multiplechoice", "singlechoice", "choice", "quiz",}
-_NHOM_ESSAY: set[str] = {"essay", "tuluan", "tl", "shortanswer", "open", "code", "baitap",}
+_NHOM_MCQ: set[str] = {"mcq", "tracnghiem", "tn", "multiplechoice", "singlechoice", "choice", "quiz"}
+_NHOM_ESSAY: set[str] = {"essay", "tuluan", "tl", "shortanswer", "open", "code", "baitap"}
 _SO_SANG_LUA_CHON: dict[str, str] = {"1": "A", "2": "B", "3": "C", "4": "D"}
 
 _BANG_DAU_OA: dict[str, str] = {"à": "òa", "á": "óa", "ả": "ỏa", "ã": "õa", "ạ": "ọa"}
 _BANG_DAU_OE: dict[str, str] = {"è": "òe", "é": "óe", "ẻ": "ỏe", "ẽ": "õe", "ẹ": "ọe"}
 _BANG_DAU_UY: dict[str, str] = {"ỳ": "ùy", "ý": "úy", "ỷ": "ủy", "ỹ": "ũy", "ỵ": "ụy"}
 
-_MAU_TIEN_TO_CHU = re.compile(r"^(câu\s*hỏi|cau\s*hoi|câu|cau|bài|bai)\s*\d+\s*(:|\.(?!\d)|\))\s*",re.IGNORECASE,)
+_MAU_TIEN_TO_CHU = re.compile(
+    r"^(câu\s*hỏi|cau\s*hoi|câu|cau|bài|bai)\s*\d+\s*(:|\.(?!\d)|\))\s*",
+    re.IGNORECASE,
+)
 _MAU_TIEN_TO_SO = re.compile(r"^\d+\s*[.)]\s+")
 _MAU_DAU_MOI = re.compile(r"(?:o([àáảãạ])|o([èéẻẽẹ])|(?<!q)u([ỳýỷỹỵ]))(?![\w])")
 _MAU_CHUONG_SO = re.compile(r"^(?:chuong|ch\.?|chapter|bai|phan)\s*(\d+)\b", re.IGNORECASE)
@@ -50,7 +54,25 @@ def _gom_vi_tri_dau(chuoi_thuong: str) -> str:
     return _MAU_DAU_MOI.sub(_thay, chuoi_thuong)
 
 
-def clean_question(noi_dung_tho: str) -> dict[str, str]:
+def _chuan_hoa_chuoi_bam(van_ban: str) -> str:
+    """Chuẩn hóa chuỗi (NFC, dấu Word, chữ thường, vị trí dấu) trước khi băm SHA-256."""
+    s = unicodedata.normalize("NFC", van_ban)
+    for ky_tu_cu, ky_tu_moi in KY_TU_WORD.items():
+        s = s.replace(ky_tu_cu, ky_tu_moi)
+    s = " ".join(s.split())
+    return _gom_vi_tri_dau(s.casefold().strip(".?!,:; "))
+
+
+def tao_ma_bam(noi_dung_sach: str, dap_an_dung_mcq: str = "") -> str:
+    """Tạo mã băm SHA-256; nếu là MCQ có đáp án đúng thì ghép thêm để tách câu cùng thân."""
+    chuoi_bam = _chuan_hoa_chuoi_bam(noi_dung_sach)
+    da_sach = _chuan_hoa_chuoi_bam(dap_an_dung_mcq)
+    if da_sach:
+        chuoi_bam = f"{chuoi_bam}||mcq:{da_sach}"
+    return hashlib.sha256(chuoi_bam.encode("utf-8")).hexdigest()
+
+
+def clean_question(noi_dung_tho: str, dap_an_dung_mcq: str = "") -> dict[str, str]:
     """Làm sạch văn bản câu hỏi (giữ dấu tiếng Việt NFC) và tạo mã băm SHA-256."""
     if not isinstance(noi_dung_tho, str):
         raise ValueError(
@@ -74,9 +96,7 @@ def clean_question(noi_dung_tho: str) -> dict[str, str]:
     if not any(ky_tu.isalnum() for ky_tu in van_ban):
         raise ValueError("Câu hỏi không còn chữ hoặc số sau khi làm sạch: " + repr(noi_dung_tho))
 
-    chuoi_bam = _gom_vi_tri_dau(van_ban.casefold().strip(".?!,:; "))
-    ma_bam = hashlib.sha256(chuoi_bam.encode("utf-8")).hexdigest()
-
+    ma_bam = tao_ma_bam(van_ban, dap_an_dung_mcq)
     return {"clean_text": van_ban, "content_hash": ma_bam}
 
 

@@ -271,7 +271,7 @@ def kiem_tra_trung(
     kiem_tra_nguong(nguong_trung, nguong_nghi_trung)
     pt = phu_thuoc or tao_phu_thuoc_that()
 
-    cau = clean_question(noi_dung_moi)
+    cau = clean_question(noi_dung_moi, dap_an_dung_moi)
     cau_sach = cau["clean_text"]
 
     cau_trung = pt.tim_theo_hash(cau["content_hash"], ma_mon_hoc)

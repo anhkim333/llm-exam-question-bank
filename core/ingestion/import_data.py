@@ -50,7 +50,8 @@ def chuan_hoa_du_lieu_cau_hoi(
             raise ValueError(f"Câu trắc nghiệm thiếu phương án: {', '.join(thieu)}.")
         dap_an_dung = chuan_hoa_dap_an_mcq(dap_an_dung, lua_chon)
 
-    da_sach = clean_question(noi_dung_tho)
+    noi_dung_da_mcq = lua_chon[dap_an_dung] if loai_cau == "MCQ" else ""
+    da_sach = clean_question(noi_dung_tho, noi_dung_da_mcq)
     dap_an_json: dict[str, Any] = {
         "loai_cau": loai_cau,
         "clo": chuan_hoa_clo(du_lieu.get("clo") or clo_mac_dinh),
