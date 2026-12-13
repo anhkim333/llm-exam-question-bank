@@ -167,7 +167,7 @@ def xuat_de_da_luu(
     loai: Annotated[Literal["de", "dap_an", "zip"], Query()] = "de",
     so_ma_de: Annotated[int, Query(ge=1, le=20)] = 1,
     ma_de: Annotated[str, Query(max_length=20)] = "",
-    ten_truong: Annotated[str, Query(max_length=150)] = "TRƯỜNG ĐẠI HỌC",
+    ten_truong: Annotated[str, Query(max_length=150)] = exam_export.TEN_TRUONG_MAC_DINH,
     ten_khoa: Annotated[str, Query(max_length=150)] = "KHOA CÔNG NGHỆ THÔNG TIN",
 ) -> Response:
     """Xuất file .docx (đề thi / đáp án) hoặc .zip nhiều mã đề từ đề đã lưu trong DB."""

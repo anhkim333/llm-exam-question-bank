@@ -195,7 +195,8 @@ class XuatDeTruocRequest(BaseModel):
     ten_mon_hoc: str = Field(default="", max_length=100)
     thoi_gian_lam_bai: int = Field(default=60, ge=1, le=300)
     ma_de: str = Field(default="", max_length=20)
-    ten_truong: str = Field(default="TRƯỜNG ĐẠI HỌC", max_length=150)
+    ten_truong: str = Field(
+    default="TRƯỜNG ĐẠI HỌC KINH TẾ - KỸ THUẬT CÔNG NGHIỆP", max_length=150)
     ten_khoa: str = Field(default="KHOA CÔNG NGHỆ THÔNG TIN", max_length=150)
     cac_cau: list[dict[str, Any]] = Field(default_factory=list)
     cac_ma_de: list[dict[str, Any]] = Field(default_factory=list)
