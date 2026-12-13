@@ -16,6 +16,9 @@ from docx.shared import Cm, Pt
 from core.clean import CAC_LUA_CHON
 
 FONT_MAC_DINH = "Times New Roman"
+BO_CHU_QUAN_MAC_DINH = "BỘ CÔNG THƯƠNG"
+TEN_TRUONG_MAC_DINH = "TRƯỜNG ĐẠI HỌC KINH TẾ - KỸ THUẬT CÔNG NGHIỆP"
+TEN_KHOA_MAC_DINH = "KHOA CÔNG NGHỆ THÔNG TIN"
 
 
 def _lay(doi_tuong: Any, khoa: str, mac_dinh: Any = "") -> Any:
@@ -89,23 +92,28 @@ def _tao_tai_lieu_a4() -> Any:
     for section in doc.sections:
         section.page_width = Cm(21.0)
         section.page_height = Cm(29.7)
-        section.top_margin = Cm(2.0)
-        section.bottom_margin = Cm(2.0)
-        section.left_margin = Cm(2.2)
-        section.right_margin = Cm(2.0)
+        section.top_margin = Cm(1.8)
+        section.bottom_margin = Cm(1.8)
+        section.left_margin = Cm(2.0)
+        section.right_margin = Cm(1.8)
     return doc
 
 
-def _xoa_vien_bang(bang: Any) -> None:
+def _dat_vien_bang(bang: Any, *, vien_duoi: bool = False) -> None:
     borders = OxmlElement("w:tblBorders")
     for canh in ("top", "left", "bottom", "right", "insideH", "insideV"):
         el = OxmlElement(f"w:{canh}")
-        el.set(qn("w:val"), "none")
+        if canh == "bottom" and vien_duoi:
+            el.set(qn("w:val"), "single")
+            el.set(qn("w:sz"), "6")
+            el.set(qn("w:color"), "000000")
+        else:
+            el.set(qn("w:val"), "none")
         borders.append(el)
     bang._tbl.tblPr.append(borders)
 
 
-def _ve_khung_tieu_de(
+def _ve_khung_tieu_de_uneti(
     doc: Any,
     *,
     tieu_de: str,
@@ -119,26 +127,56 @@ def _ve_khung_tieu_de(
 ) -> None:
     bang = doc.add_table(rows=1, cols=2)
     bang.alignment = WD_TABLE_ALIGNMENT.CENTER
-    _xoa_vien_bang(bang)
+    _dat_vien_bang(bang, vien_duoi=True)
 
     p_trai = bang.rows[0].cells[0].paragraphs[0]
     p_trai.alignment = WD_ALIGN_PARAGRAPH.CENTER
-    _dat_font_run(p_trai.add_run(f"{ten_truong.upper()}\n"), co_chu=11, dam=True)
-    _dat_font_run(p_trai.add_run(f"{ten_khoa.upper()}\n"), co_chu=11, dam=True)
-    mon_hien_thi = f"{ten_mon_hoc} ({ma_mon_hoc})" if ten_mon_hoc else ma_mon_hoc
-    _dat_font_run(p_trai.add_run(f"Học phần: {mon_hien_thi}"), co_chu=11, nghieng=True)
+    p_trai.paragraph_format.space_after = Pt(4.0)
+    _dat_font_run(p_trai.add_run(f"{BO_CHU_QUAN_MAC_DINH}\n"), co_chu=10)
+    _dat_font_run(p_trai.add_run(f"{ten_truong.upper()}\n"), co_chu=10, dam=True)
+    _dat_font_run(p_trai.add_run(f"{ten_khoa.upper()}\n"), co_chu=10, dam=True)
+    _dat_font_run(p_trai.add_run("──────────"), co_chu=10)
 
     p_phai = bang.rows[0].cells[1].paragraphs[0]
     p_phai.alignment = WD_ALIGN_PARAGRAPH.CENTER
+    p_phai.paragraph_format.space_after = Pt(4.0)
     nhan_loai = "ĐÁP ÁN & HƯỚNG DẪN CHẤM" if la_dap_an else "ĐỀ THI KẾT THÚC HỌC PHẦN"
     _dat_font_run(p_phai.add_run(f"{nhan_loai}\n"), co_chu=12, dam=True)
     _dat_font_run(p_phai.add_run(f"{tieu_de}\n"), co_chu=11, dam=True)
-    thong_tin = f"Thời gian làm bài: {thoi_gian_lam_bai} phút"
     if ma_de:
-        thong_tin += f"  |  Mã đề: {ma_de}"
-    _dat_font_run(p_phai.add_run(thong_tin), co_chu=11, nghieng=True)
+        _dat_font_run(p_phai.add_run(f"Mã đề: {ma_de}"), co_chu=11, dam=True)
+    else:
+        _dat_font_run(
+            p_phai.add_run("Hệ đào tạo: Đại học chính quy"), co_chu=10, nghieng=True
+        )
 
-    _them_doan(doc, "", khoang_sau=6.0)
+    mon_hien_thi = f"{ten_mon_hoc} ({ma_mon_hoc})" if ten_mon_hoc else ma_mon_hoc
+    p_meta = _them_doan(doc, "", khoang_truoc=6.0, khoang_sau=6.0)
+    _dat_font_run(p_meta.add_run("Học phần: "), co_chu=11, dam=True)
+    _dat_font_run(p_meta.add_run(f"{mon_hien_thi}     |     "), co_chu=11)
+    _dat_font_run(p_meta.add_run("Thời gian làm bài: "), co_chu=11, dam=True)
+    _dat_font_run(p_meta.add_run(f"{thoi_gian_lam_bai} phút"), co_chu=11)
+    if not la_dap_an:
+        _dat_font_run(
+            p_meta.add_run(" (Không sử dụng tài liệu)"), co_chu=11, nghieng=True
+        )
+
+
+def _ve_khung_chu_ky_uneti(doc: Any) -> None:
+    _them_doan(doc, "", khoang_sau=4.0)
+    bang = doc.add_table(rows=1, cols=2)
+    bang.alignment = WD_TABLE_ALIGNMENT.CENTER
+    _dat_vien_bang(bang, vien_duoi=False)
+
+    p_trai = bang.rows[0].cells[0].paragraphs[0]
+    p_trai.alignment = WD_ALIGN_PARAGRAPH.CENTER
+    _dat_font_run(p_trai.add_run("DUYỆT ĐỀ (KHOA / BỘ MÔN)\n"), co_chu=11, dam=True)
+    _dat_font_run(p_trai.add_run("(Ký và ghi rõ họ tên)"), co_chu=10, nghieng=True)
+
+    p_phai = bang.rows[0].cells[1].paragraphs[0]
+    p_phai.alignment = WD_ALIGN_PARAGRAPH.CENTER
+    _dat_font_run(p_phai.add_run("GIẢNG VIÊN RA ĐỀ\n"), co_chu=11, dam=True)
+    _dat_font_run(p_phai.add_run("(Ký và ghi rõ họ tên)"), co_chu=10, nghieng=True)
 
 
 def _tach_nhom_cau(cac_cau: Sequence[Any]) -> tuple[list[Any], list[Any]]:
@@ -148,6 +186,16 @@ def _tach_nhom_cau(cac_cau: Sequence[Any]) -> tuple[list[Any], list[Any]]:
         loai = str(_lay_truong_cau(cau, "loai_cau", "ESSAY")).strip().upper()
         (mcq if loai == "MCQ" else essay).append(cau)
     return mcq, essay
+
+
+def _tong_diem_nhom(cac_cau: Sequence[Any]) -> float:
+    tong = 0.0
+    for cau in cac_cau:
+        try:
+            tong += float(_lay(cau, "diem", 0.0) or 0.0)
+        except (TypeError, ValueError):
+            continue
+    return round(tong, 2)
 
 
 def _dinh_dang_diem(diem: Any) -> str:
@@ -212,15 +260,15 @@ def xuat_de_thi_docx(
     ten_mon_hoc: str = "",
     thoi_gian_lam_bai: int = 60,
     ma_de: str = "",
-    ten_truong: str = "TRƯỜNG ĐẠI HỌC",
-    ten_khoa: str = "KHOA CÔNG NGHỆ THÔNG TIN",
+    ten_truong: str = TEN_TRUONG_MAC_DINH,
+    ten_khoa: str = TEN_KHOA_MAC_DINH,
 ) -> bytes:
-    """Xuất file Word (.docx) đề thi phát cho sinh viên (không chứa đáp án)."""
+    """Xuất file Word (.docx) đề thi theo biểu mẫu UNETI phát cho sinh viên (không lộ đáp án)."""
     if not cac_cau:
         raise ValueError("Danh sách câu hỏi rỗng, không thể xuất đề thi.")
 
     doc = _tao_tai_lieu_a4()
-    _ve_khung_tieu_de(
+    _ve_khung_tieu_de_uneti(
         doc,
         tieu_de=tieu_de,
         ma_mon_hoc=ma_mon_hoc,
@@ -237,13 +285,19 @@ def xuat_de_thi_docx(
 
     if mcq:
         if co_hai_phan:
-            _them_doan(doc, "PHẦN I. TRẮC NGHIỆM", co_chu=12, dam=True, khoang_truoc=4.0)
+            diem_mcq = _dinh_dang_diem(_tong_diem_nhom(mcq))
+            _them_doan(
+                doc, f"PHẦN I. TRẮC NGHIỆM{diem_mcq}", co_chu=12, dam=True, khoang_truoc=4.0
+            )
         for idx, cau in enumerate(mcq, start=1):
             _ghi_cau_hoi_vao_de(doc, cau, idx)
 
     if essay:
         if co_hai_phan:
-            _them_doan(doc, "PHẦN II. TỰ LUẬN", co_chu=12, dam=True, khoang_truoc=8.0)
+            diem_essay = _dinh_dang_diem(_tong_diem_nhom(essay))
+            _them_doan(
+                doc, f"PHẦN II. TỰ LUẬN{diem_essay}", co_chu=12, dam=True, khoang_truoc=8.0
+            )
         for idx, cau in enumerate(essay, start=len(mcq) + 1):
             _ghi_cau_hoi_vao_de(doc, cau, idx)
 
@@ -258,11 +312,12 @@ def xuat_de_thi_docx(
     )
     _them_doan(
         doc,
-        "(Sinh viên không được sử dụng tài liệu. Giám thị không giải thích gì thêm.)",
+        "(Cán bộ coi thi không giải thích gì thêm.)",
         co_chu=11,
         nghieng=True,
         can_le=WD_ALIGN_PARAGRAPH.CENTER,
     )
+    _ve_khung_chu_ky_uneti(doc)
     return _luu_bytes(doc)
 
 
@@ -274,15 +329,15 @@ def xuat_dap_an_docx(
     ten_mon_hoc: str = "",
     thoi_gian_lam_bai: int = 60,
     ma_de: str = "",
-    ten_truong: str = "TRƯỜNG ĐẠI HỌC",
-    ten_khoa: str = "KHOA CÔNG NGHỆ THÔNG TIN",
+    ten_truong: str = TEN_TRUONG_MAC_DINH,
+    ten_khoa: str = TEN_KHOA_MAC_DINH,
 ) -> bytes:
-    """Xuất file Word (.docx) đáp án & hướng dẫn chấm tách riêng."""
+    """Xuất file Word (.docx) đáp án & hướng dẫn chấm theo biểu mẫu UNETI."""
     if not cac_cau:
         raise ValueError("Danh sách câu hỏi rỗng, không thể xuất đáp án.")
 
     doc = _tao_tai_lieu_a4()
-    _ve_khung_tieu_de(
+    _ve_khung_tieu_de_uneti(
         doc,
         tieu_de=tieu_de,
         ma_mon_hoc=ma_mon_hoc,
@@ -332,6 +387,7 @@ def xuat_dap_an_docx(
             _dat_font_run(p.add_run(f"Câu {stt}{diem_str}: "), co_chu=12, dam=True)
             _dat_font_run(p.add_run(da), co_chu=12)
 
+    _ve_khung_chu_ky_uneti(doc)
     return _luu_bytes(doc)
 
 
@@ -342,8 +398,8 @@ def xuat_bo_de_zip(
     ma_mon_hoc: str = "",
     ten_mon_hoc: str = "",
     thoi_gian_lam_bai: int = 60,
-    ten_truong: str = "TRƯỜNG ĐẠI HỌC",
-    ten_khoa: str = "KHOA CÔNG NGHỆ THÔNG TIN",
+    ten_truong: str = TEN_TRUONG_MAC_DINH,
+    ten_khoa: str = TEN_KHOA_MAC_DINH,
 ) -> bytes:
     """Đóng gói nhiều mã đề (mỗi mã gồm file Đề thi + Đáp án .docx) thành 1 file .zip trong RAM."""
     if not cac_ma_de:
