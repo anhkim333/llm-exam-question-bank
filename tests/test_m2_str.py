@@ -112,12 +112,15 @@ def test_tim_kiem_lien_quan_tham_so_sai_bao_loi() -> None:
         str_service.tim_kiem_lien_quan("BFS", bloom_muc_tieu=5, phu_thuoc=pt)
 
 def test_api_main_import_khong_loi_va_khong_trung_route() -> None:
+    from api import routes_m1, routes_m2, routes_m3
     from api.main import app
 
+    assert "post" in app.openapi()["paths"]["/api/tim-kiem"]
+
     cac_route = [
-        (r.path, tuple(sorted(r.methods or ())))
-        for r in app.routes
-        if hasattr(r, "methods") and r.path.startswith("/api/")
+        (r.path, tuple(sorted(r.methods)))
+        for module in (routes_m1, routes_m2, routes_m3)
+        for r in module.router.routes
     ]
     assert ("/api/tim-kiem", ("POST",)) in cac_route
     assert len(cac_route) == len(set(cac_route))
