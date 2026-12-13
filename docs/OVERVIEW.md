@@ -16,20 +16,10 @@
 ## 1. Ba tầng
 
 ```mermaid
-flowchart TB
-    subgraph T1[Tầng giao diện]
-        FE["frontend/<br/>index.html, style.css, js/api.js, m1.js, m2.js, m3.js"]
-    end
-    subgraph T2[Tầng xử lý]
-        API["api/<br/>FastAPI (16 endpoints)"]
-        CORE["core/<br/>nghiệp vụ & mô hình AI"]
-        API --> CORE
-    end
-    subgraph T3[Tầng dữ liệu]
-        DB[("PostgreSQL 17 + pgvector")]
-    end
-    FE -->|HTTP / JSON| API
-    CORE -->|SQL tham số hóa| DB
+flowchart LR
+    FE["frontend/<br/>HTML · CSS · JS"] -->|HTTP / JSON| API["api/<br/>FastAPI (16 API)"]
+    API --> CORE["core/<br/>Nghiệp vụ & AI"]
+    CORE -->|SQL| DB[("PostgreSQL<br/>+ pgvector")]
 ```
 
 | Tầng | Thư mục | Trách nhiệm |
@@ -45,19 +35,15 @@ Lý do tách `api/` khỏi `core/`: toàn bộ thuật toán lõi chạy và ki�
 ### 2.1. Kiểm tra trùng lặp (STS)
 
 ```mermaid
-flowchart TD
-    A[Câu hỏi mới] --> B["clean_question:<br/>làm sạch, tạo SHA-256"]
-    B --> C{Trùng mã băm<br/>trong học phần?}
-    C -->|Có| D["TRUNG, thuật toán HASH"]
-    C -->|Không| E["Mã hóa vector 768 chiều"]
-    E --> F["Top-k cosine trên pgvector"]
-    F --> G{Điểm cosine}
-    G -->|"từ 0.85"| H[TRUNG]
-    G -->|"0.65 đến dưới 0.85"| I[NGHI_TRUNG]
-    G -->|"dưới 0.65"| J[MOI]
-    H --> K{Dính luật<br/>hậu kiểm?}
-    K -->|Có| L["Hạ xuống NGHI_TRUNG,<br/>cần xem kỹ"]
-    K -->|Không| M[Giữ TRUNG]
+flowchart LR
+    A[Câu mới] --> B[Làm sạch & SHA-256]
+    B -->|Trùng Hash| C[TRUNG]
+    B -->|Chưa trùng| D[Vector 768D & pgvector]
+    D -->|"< 0.65"| E[MOI]
+    D -->|"0.65 - 0.85"| F[NGHI_TRUNG]
+    D -->|">= 0.85"| G{Dính bẫy?}
+    G -->|Có| F
+    G -->|Không| C
 ```
 
 Hai ngưỡng `0.85` và `0.65` là giá trị mặc định trong `sts.py`. Cosine không phải xác suất trùng; trường `phan_tram_tuong_dong` chỉ là giá trị cosine nhân 100 để tiện hiển thị.
@@ -228,14 +214,14 @@ Bốn nhóm luật hậu kiểm trong `sts_rules.py`:
 Định nghĩa tại [`database/init_db.sql`](../database/init_db.sql): 7 bảng, sử dụng extension `vector`.
 
 ```mermaid
-erDiagram
-    mon_hoc ||--o{ chuong : "có"
-    chuong ||--o{ cau_hoi : "chứa"
-    muc_do_bloom ||--o{ cau_hoi : "phân mức"
-    mon_hoc ||--o{ de_thi : "có"
-    de_thi ||--o{ chi_tiet_de_thi : "gồm"
-    cau_hoi ||--o{ chi_tiet_de_thi : "được dùng"
-    cau_hoi ||--o{ lich_su_kiem_tra_trung : "đối chiếu"
+flowchart LR
+    MH[mon_hoc] -->|1-N| CH[chuong]
+    MH -->|1-N| DT[de_thi]
+    CH -->|1-N| Q[cau_hoi]
+    BL[muc_do_bloom] -->|1-N| Q
+    DT -->|1-N| CT[chi_tiet_de_thi]
+    Q -->|1-N| CT
+    Q -->|1-N| LS[lich_su_kiem_tra_trung]
 ```
 
 | Bảng | Các cột chính |
