@@ -1,8 +1,8 @@
 from __future__ import annotations
 
-import re
+import secrets
 from datetime import datetime
-from typing import Any, Literal, Annotated
+from typing import Annotated, Any, Literal
 
 import psycopg2
 from fastapi import APIRouter, HTTPException, Query
@@ -29,15 +29,11 @@ _MEDIA_DOCX = "application/vnd.openxmlformats-officedocument.wordprocessingml.do
 _MEDIA_ZIP = "application/zip"
 
 
-def _ten_file_an_toan(chuoi: str) -> str:
-    sach = re.sub(r"[^A-Za-z0-9_-]+", "_", chuoi.strip()).strip("_")
-    return sach or "de_thi"
-
-
 def _tao_ma_de_mac_dinh(ma_mon_hoc: str) -> str:
-    tien_to = _ten_file_an_toan(ma_mon_hoc).upper()[:10]
+    tien_to = exam_export.an_toan_ten_file(ma_mon_hoc).upper()[:8]
     dau_gio = datetime.now().strftime("%Y%m%d_%H%M%S")
-    return f"{tien_to}_{dau_gio}"
+    hau_to = secrets.token_hex(2)
+    return f"{tien_to}_{dau_gio}_{hau_to}"
 
 
 def _phan_hoi_tai_file(du_lieu: bytes, *, ten_file: str, media_type: str) -> Response:
@@ -120,9 +116,15 @@ def luu_de_thi(payload: LuuDeThiRequest) -> dict[str, Any]:
         raise HTTPException(status_code=400, detail=str(err)) from err
     except psycopg2.IntegrityError as err:
         if err.pgcode == "23505":
+            rang_buoc = getattr(getattr(err, "diag", None), "constraint_name", None)
+            if rang_buoc in (None, "de_thi_pkey"):
+                raise HTTPException(
+                    status_code=409,
+                    detail=f"Mã đề thi '{ma_de_thi}' đã tồn tại.",
+                ) from err
             raise HTTPException(
-                status_code=409,
-                detail=f"Mã đề thi '{ma_de_thi}' đã tồn tại.",
+                status_code=400,
+                detail="Danh sách câu hỏi trong đề thi bị trùng lặp.",
             ) from err
         if err.pgcode == "23503":
             raise HTTPException(
@@ -131,6 +133,10 @@ def luu_de_thi(payload: LuuDeThiRequest) -> dict[str, Any]:
             ) from err
         raise HTTPException(
             status_code=400, detail=f"Vi phạm ràng buộc dữ liệu khi lưu đề: {err}"
+        ) from err
+    except psycopg2.DataError as err:
+        raise HTTPException(
+            status_code=400, detail=f"Dữ liệu không hợp lệ khi lưu đề: {err}"
         ) from err
 
 @router.get("/de-thi")
@@ -168,7 +174,7 @@ def xuat_de_da_luu(
     so_ma_de: Annotated[int, Query(ge=1, le=20)] = 1,
     ma_de: Annotated[str, Query(max_length=20)] = "",
     ten_truong: Annotated[str, Query(max_length=150)] = exam_export.TEN_TRUONG_MAC_DINH,
-    ten_khoa: Annotated[str, Query(max_length=150)] = "KHOA CÔNG NGHỆ THÔNG TIN",
+    ten_khoa: Annotated[str, Query(max_length=150)] = exam_export.TEN_KHOA_MAC_DINH,
 ) -> Response:
     """Xuất file .docx (đề thi / đáp án) hoặc .zip nhiều mã đề từ đề đã lưu trong DB."""
     de = db.get_exam_detail(ma_de_thi)
@@ -189,38 +195,42 @@ def xuat_de_da_luu(
         "ten_truong": ten_truong,
         "ten_khoa": ten_khoa,
     }
-    ten_goc = _ten_file_an_toan(ma_de_thi)
+    ten_goc = exam_export.an_toan_ten_file(ma_de_thi)
 
-    if loai == "zip":
-        cac_ma = sinh_cac_ma_de(
-            de_goc, so_ma_de=so_ma_de, khoa_ngau_nhien=ma_de_thi
+    try:
+        if loai == "zip":
+            cac_ma = sinh_cac_ma_de(
+                de_goc, so_ma_de=so_ma_de, khoa_ngau_nhien=ma_de_thi
+            )
+            raw_zip = exam_export.xuat_bo_de_zip(cac_ma, **thong_tin)
+            return _phan_hoi_tai_file(
+                raw_zip, ten_file=f"{ten_goc}_{so_ma_de}MaDe.zip", media_type=_MEDIA_ZIP
+            )
+
+        ma_de_sach = ma_de.strip()
+        cac_cau_xuat = de_goc
+        if ma_de_sach:
+            cac_cau_xuat = sinh_cac_ma_de(
+                de_goc,
+                khoa_ngau_nhien=ma_de_thi,
+                danh_sach_ma_de=[ma_de_sach],
+            )[0].cac_cau
+
+        ham_xuat = (
+            exam_export.xuat_dap_an_docx
+            if loai == "dap_an"
+            else exam_export.xuat_de_thi_docx
         )
-        raw_zip = exam_export.xuat_bo_de_zip(cac_ma, **thong_tin)
+        hau_to = "DapAn" if loai == "dap_an" else "De"
+        duoi_ma = f"_{exam_export.an_toan_ten_file(ma_de_sach)}" if ma_de_sach else ""
+        raw_docx = ham_xuat(cac_cau_xuat, ma_de=ma_de_sach, **thong_tin)
         return _phan_hoi_tai_file(
-            raw_zip, ten_file=f"{ten_goc}_{so_ma_de}MaDe.zip", media_type=_MEDIA_ZIP
+            raw_docx,
+            ten_file=f"{ten_goc}_{hau_to}{duoi_ma}.docx",
+            media_type=_MEDIA_DOCX,
         )
-
-    ma_de_sach = ma_de.strip()
-    cac_cau_xuat = de_goc
-    if ma_de_sach:
-        bat_dau = int(ma_de_sach) if ma_de_sach.isdigit() else 101
-        cac_cau_xuat = sinh_cac_ma_de(
-            de_goc, so_ma_de=1, khoa_ngau_nhien=ma_de_thi, ma_de_bat_dau=bat_dau
-        )[0].cac_cau
-
-    ham_xuat = (
-        exam_export.xuat_dap_an_docx
-        if loai == "dap_an"
-        else exam_export.xuat_de_thi_docx
-    )
-    hau_to = "DapAn" if loai == "dap_an" else "De"
-    duoi_ma = f"_{_ten_file_an_toan(ma_de_sach)}" if ma_de_sach else ""
-    raw_docx = ham_xuat(cac_cau_xuat, ma_de=ma_de_sach, **thong_tin)
-    return _phan_hoi_tai_file(
-        raw_docx,
-        ten_file=f"{ten_goc}_{hau_to}{duoi_ma}.docx",
-        media_type=_MEDIA_DOCX,
-    )
+    except ValueError as err:
+        raise HTTPException(status_code=400, detail=str(err)) from err
 
 
 @router.post("/de-thi/xuat-truoc")
@@ -234,7 +244,7 @@ def xuat_de_xem_truoc(payload: XuatDeTruocRequest) -> Response:
         "ten_truong": payload.ten_truong,
         "ten_khoa": payload.ten_khoa,
     }
-    ten_goc = _ten_file_an_toan(payload.ma_mon_hoc or payload.tieu_de)
+    ten_goc = exam_export.an_toan_ten_file(payload.ma_mon_hoc or payload.tieu_de)
     try:
         if payload.loai == "zip":
             raw_zip = exam_export.xuat_bo_de_zip(payload.cac_ma_de, **thong_tin)
@@ -248,7 +258,9 @@ def xuat_de_xem_truoc(payload: XuatDeTruocRequest) -> Response:
             else exam_export.xuat_de_thi_docx
         )
         hau_to = "DapAn" if payload.loai == "dap_an" else "De"
-        ma_sach = _ten_file_an_toan(payload.ma_de) if payload.ma_de.strip() else ""
+        ma_sach = (
+            exam_export.an_toan_ten_file(payload.ma_de) if payload.ma_de.strip() else ""
+        )
         duoi_ma = f"_{ma_sach}" if ma_sach else ""
         raw_docx = ham_xuat(payload.cac_cau, ma_de=payload.ma_de.strip(), **thong_tin)
         return _phan_hoi_tai_file(

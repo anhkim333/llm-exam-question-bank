@@ -1,9 +1,13 @@
 from __future__ import annotations
 
+from collections.abc import Iterator
+from contextlib import contextmanager
 from typing import Any
 
+import numpy as np
 import pytest
 
+from core import db
 from core.str_processing import str as str_service
 
 
@@ -124,3 +128,76 @@ def test_api_main_import_khong_loi_va_khong_trung_route() -> None:
     ]
     assert ("/api/tim-kiem", ("POST",)) in cac_route
     assert len(cac_route) == len(set(cac_route))
+
+
+def test_db_search_str_candidates_loc_essay_va_ef_search(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    calls: list[tuple[str, Any]] = []
+
+    class _FakeCursor:
+        def execute(self, sql: str, params: Any = None) -> None:
+            calls.append((sql, params))
+
+        def fetchall(self) -> list[Any]:
+            return []
+
+    @contextmanager
+    def _fake_ctx() -> Iterator[_FakeCursor]:
+        yield _FakeCursor()
+
+    monkeypatch.setattr(db, "_db_cursor", _fake_ctx)
+    vec = np.ones(db.VECTOR_DIM, dtype=np.float32)
+
+    assert db.search_str_candidates(vec, " dsa ", top_k=100, loai_cau="ESSAY") == []
+    assert len(calls) == 2
+    assert "set_config('hnsw.ef_search', %s, true)" in calls[0][0]
+    assert int(calls[0][1][0]) >= 400
+    assert "UPPER(COALESCE(ch.dap_an->>'loai_cau', 'ESSAY')) = %s" in calls[1][0]
+    assert "COALESCE(ch.dap_an->>'loai_cau', '')" not in calls[1][0]
+
+
+def test_tim_kiem_lien_quan_noi_can_lay_100() -> None:
+    ghi_nhan: list[int] = []
+
+    def _gia_ung_vien(_vec: Any, _ma_mon: str | None, **kw: Any) -> list[dict[str, Any]]:
+        ghi_nhan.append(int(kw["top_k"]))
+        return []
+
+    pt = str_service.PhuThuocSTR(ma_hoa=lambda _: [1.0], tim_ung_vien=_gia_ung_vien)
+    str_service.tim_kiem_lien_quan("BFS", top_k=10, phu_thuoc=pt)
+    str_service.tim_kiem_lien_quan("BFS", top_k=30, phu_thuoc=pt)
+
+    assert ghi_nhan == [100, 150]
+
+
+@pytest.mark.parametrize("gia_tri_loi", [float("nan"), float("inf"), float("-inf")])
+def test_tinh_diem_lien_quan_nan_inf_khong_bi_kep_thanh_1(gia_tri_loi: float) -> None:
+    diem, mb, mc = str_service.tinh_diem_lien_quan(
+        gia_tri_loi, ma_muc_do_cau=1, clo_cau="CLO1"
+    )
+    assert (diem, mb, mc) == (0.0, 0.0, 0.0)
+
+    pt = str_service.PhuThuocSTR(
+        ma_hoa=lambda _: [1.0],
+        tim_ung_vien=lambda *_a, **_k: [
+            {
+                "ma_cau_hoi": 99,
+                "ma_mon_hoc": "DSA",
+                "ten_mon_hoc": "CTDL",
+                "ma_chuong": 1,
+                "ten_chuong": "Ch1",
+                "ma_muc_do": 1,
+                "ten_muc_do": "Nhận biết",
+                "clo": "CLO1",
+                "loai_cau": "ESSAY",
+                "noi_dung": "Câu có vector lỗi",
+                "diem_tuong_dong": gia_tri_loi,
+            }
+        ],
+    )
+    kq = str_service.tim_kiem_lien_quan("BFS", top_k=5, phu_thuoc=pt)
+    assert len(kq.ket_qua) == 1
+    assert kq.ket_qua[0].diem_cosine == 0.0
+    assert kq.ket_qua[0].diem_lien_quan == 0.0
+    assert kq.ket_qua[0].muc_lien_quan == str_service.IT_LIEN_QUAN

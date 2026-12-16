@@ -296,7 +296,7 @@ def search_str_candidates(
         where_params.append(int(ma_chuong))
 
     if loai_cau:
-        where_clauses.append("UPPER(COALESCE(ch.dap_an->>'loai_cau', '')) = %s")
+        where_clauses.append("UPPER(COALESCE(ch.dap_an->>'loai_cau', 'ESSAY')) = %s")
         where_params.append(loai_cau.strip().upper())
 
     if ten_model is not None:
@@ -469,6 +469,7 @@ def get_exam_candidates(
     where_clauses = [
         "c.ma_mon_hoc = %s",
         "ch.trang_thai = TRUE",
+        "ch.vector_noi_dung IS NOT NULL",
     ]
     params: list = [ma_mon]
 
@@ -568,6 +569,7 @@ def get_conflict_pairs(
           AND b.ma_cau_hoi = ANY(%s)
           AND a.vector_noi_dung IS NOT NULL
           AND b.vector_noi_dung IS NOT NULL
+          AND a.ten_model IS NOT DISTINCT FROM b.ten_model
           AND (1 - (a.vector_noi_dung <=> b.vector_noi_dung)) > %s
         ORDER BY diem_tuong_dong DESC
     """
@@ -595,6 +597,7 @@ def get_max_pair_similarity(question_ids: list[int]) -> dict | None:
           AND b.ma_cau_hoi = ANY(%s)
           AND a.vector_noi_dung IS NOT NULL
           AND b.vector_noi_dung IS NOT NULL
+          AND a.ten_model IS NOT DISTINCT FROM b.ten_model
         ORDER BY diem_tuong_dong DESC
         LIMIT 1
     """
@@ -634,10 +637,36 @@ def save_exam(
         raise ValueError("Đề thi phải có ít nhất 1 câu hỏi.")
 
     tong_so_cau = len(chi_tiet)
+    cac_ma_cau = [int(item["ma_cau_hoi"]) for item in chi_tiet]
+    if len(cac_ma_cau) != len(set(cac_ma_cau)):
+        raise ValueError("Danh sách chi_tiet có ma_cau_hoi bị trùng lặp.")
+    cac_thu_tu = [
+        int(item.get("thu_tu", idx)) for idx, item in enumerate(chi_tiet, start=1)
+    ]
+    if len(cac_thu_tu) != len(set(cac_thu_tu)):
+        raise ValueError("Danh sách chi_tiet có thu_tu bị trùng lặp.")
+
     with _db_cursor() as cur:
         cur.execute("SELECT 1 FROM mon_hoc WHERE ma_mon_hoc = %s", (ma_mon,))
         if cur.fetchone() is None:
             raise ValueError(f"Học phần '{ma_mon}' chưa tồn tại trong cơ sở dữ liệu.")
+
+        cur.execute(
+            """
+            SELECT COUNT(*)
+            FROM cau_hoi ch
+            JOIN chuong c ON ch.ma_chuong = c.ma_chuong
+            WHERE ch.ma_cau_hoi = ANY(%s)
+              AND c.ma_mon_hoc = %s
+              AND ch.trang_thai = TRUE
+            """,
+            (cac_ma_cau, ma_mon),
+        )
+        so_hop_le = int(cur.fetchone()[0])
+        if so_hop_le != len(cac_ma_cau):
+            raise ValueError(
+                f"Có câu hỏi không tồn tại, đã ngừng hoạt động hoặc không thuộc học phần '{ma_mon}'."
+            )
 
         cur.execute(
             """

@@ -1,13 +1,15 @@
 from __future__ import annotations
 
 import hashlib
+import math
 import random
 import re
 from collections import Counter
+from collections.abc import Sequence
 from dataclasses import replace
 from typing import Any
 
-from core.clean import CAC_LUA_CHON, bo_dau_thuong
+from core.clean import CAC_LUA_CHON, bo_dau_thuong, chuan_hoa_dap_an_mcq
 from core.exam_generation.models import (
     TEN_BLOOM_MAC_DINH,
     TONG_DIEM_MAC_DINH,
@@ -19,11 +21,20 @@ from core.exam_generation.models import (
     trich_loai_cau,
 )
 
+SO_LAN_THU_DAO_TOI_DA = 20
+
 _MAU_CO_DINH_LUA_CHON = re.compile(
-    r"\b(tat ca( cac)? (phuong an|dap an|cau|y|deu|tren)"
-    r"|ca [a-d] va [a-d]"
-    r"|cac (phuong an|dap an) tren"
-    r"|khong co (phuong an|dap an))\b",
+    r"\b("
+    r"tat ca(?: cac)? (?:phuong an|dap an|cau|y|deu|tren|dung|sai)"
+    r"|ca [a-d](?:,\s*[a-d])*\s+va\s+[a-d]"
+    r"|[a-d]\s*(?:va|,)\s*[a-d]\s+deu\s+(?:dung|sai)"
+    r"|ca (?:2|3|hai|ba) (?:phuong an|dap an|cau|y)"
+    r"|cac (?:phuong an|dap an|cau|y) tren"
+    r"|khong (?:co )?(?:phuong an|dap an|cau|y) nao"
+    r"|khong co (?:phuong an|dap an)"
+    r"|(?:all|none) of the above"
+    r"|both [a-d] and [a-d]"
+    r")\b",
     re.IGNORECASE,
 )
 
@@ -32,7 +43,15 @@ def phan_bo_diem(so_cau: int, tong_diem: float = TONG_DIEM_MAC_DINH) -> list[flo
     """Chia điểm đều theo thang tong_diem (2 chữ số thập phân, tổng bằng đúng tong_diem)."""
     if so_cau < 1:
         return []
-    tong_phan_tram = round(tong_diem * 100)
+    diem_tong = float(tong_diem)
+    if not math.isfinite(diem_tong) or diem_tong <= 0:
+        raise ValueError("tong_diem phải lớn hơn 0.")
+    tong_phan_tram = round(diem_tong * 100)
+    if tong_phan_tram < so_cau:
+        raise ValueError(
+            f"tong_diem ({diem_tong:g}) quá nhỏ cho {so_cau} câu "
+            "(mỗi câu cần tối thiểu 0.01 điểm)."
+        )
     co_ban, phan_du = divmod(tong_phan_tram, so_cau)
     ket_qua = [co_ban] * (so_cau - phan_du) + [co_ban + 1] * phan_du
     return [round(x / 100.0, 2) for x in ket_qua]
@@ -102,58 +121,90 @@ def co_the_dao_lua_chon(lua_chon: dict[str, str]) -> bool:
     )
 
 
+def _tao_mot_bien_the(
+    mcq_goc: list[CauHoiTrongDe],
+    essay_goc: list[CauHoiTrongDe],
+    rng: random.Random,
+) -> tuple[list[CauHoiTrongDe], dict[int, str], tuple[Any, ...]]:
+    mcq_dao = list(mcq_goc)
+    essay_dao = list(essay_goc)
+    rng.shuffle(mcq_dao)
+    rng.shuffle(essay_dao)
+
+    cac_cau_moi: list[CauHoiTrongDe] = []
+    bang_dap_an: dict[int, str] = {}
+    chu_ky_lc: list[tuple[str, ...]] = []
+
+    for stt, cau in enumerate(mcq_dao + essay_dao, start=1):
+        lc_moi = dict(cau.lua_chon)
+        da_goc = cau.dap_an_dung.strip()
+        if cau.loai_cau == "MCQ":
+            da_chuan = da_goc.upper()
+            if da_chuan and da_chuan not in CAC_LUA_CHON:
+                try:
+                    da_chuan = chuan_hoa_dap_an_mcq(da_goc, lc_moi)
+                except ValueError:
+                    pass
+            da_goc = da_chuan
+        da_moi = da_goc
+
+        if (
+            cau.loai_cau == "MCQ"
+            and da_goc in CAC_LUA_CHON
+            and all(lc_moi.get(k) for k in CAC_LUA_CHON)
+            and co_the_dao_lua_chon(lc_moi)
+        ):
+            thu_tu_goc = list(CAC_LUA_CHON)
+            rng.shuffle(thu_tu_goc)
+            lc_moi = {
+                nhan_moi: cau.lua_chon[nhan_cu]
+                for nhan_moi, nhan_cu in zip(CAC_LUA_CHON, thu_tu_goc)
+            }
+            da_moi = CAC_LUA_CHON[thu_tu_goc.index(da_goc)]
+
+        cac_cau_moi.append(
+            replace(cau, thu_tu=stt, lua_chon=lc_moi, dap_an_dung=da_moi)
+        )
+        bang_dap_an[stt] = da_moi
+        chu_ky_lc.append(tuple(lc_moi.get(k, "") for k in CAC_LUA_CHON))
+
+    chu_ky = (tuple(c.ma_cau_hoi for c in cac_cau_moi), tuple(chu_ky_lc))
+    return cac_cau_moi, bang_dap_an, chu_ky
+
+
 def sinh_cac_ma_de(
     de_goc: list[CauHoiTrongDe],
     *,
     so_ma_de: int = 1,
     khoa_ngau_nhien: int | str = 2026,
     ma_de_bat_dau: int = 101,
+    danh_sach_ma_de: Sequence[str] | None = None,
 ) -> list[MaDeThi]:
     """Tạo các mã đề đảo xác định theo khoa_ngau_nhien (MCQ trước, ESSAY sau; cập nhật đáp án)."""
     ket_qua: list[MaDeThi] = []
     mcq_goc = [c for c in de_goc if c.loai_cau == "MCQ"]
     essay_goc = [c for c in de_goc if c.loai_cau != "MCQ"]
+    cac_ma_so = (
+        [str(m).strip() for m in danh_sach_ma_de if str(m).strip()]
+        if danh_sach_ma_de is not None
+        else [str(ma_de_bat_dau + i) for i in range(so_ma_de)]
+    )
+    da_co: set[tuple[Any, ...]] = set()
 
-    for i in range(so_ma_de):
-        ma_so = str(ma_de_bat_dau + i)
+    for ma_so in cac_ma_so:
         bam = hashlib.sha256(f"{khoa_ngau_nhien}:{ma_so}".encode()).hexdigest()[:8]
         rng = random.Random(int(bam, 16))
 
-        mcq_dao = list(mcq_goc)
-        essay_dao = list(essay_goc)
-        rng.shuffle(mcq_dao)
-        rng.shuffle(essay_dao)
-
         cac_cau_moi: list[CauHoiTrongDe] = []
         bang_dap_an: dict[int, str] = {}
-
-        for stt, cau in enumerate(mcq_dao + essay_dao, start=1):
-            lc_moi = dict(cau.lua_chon)
-            da_goc = (
-                cau.dap_an_dung.strip().upper()
-                if cau.loai_cau == "MCQ"
-                else cau.dap_an_dung
+        chu_ky: tuple[Any, ...] = ()
+        for _ in range(SO_LAN_THU_DAO_TOI_DA):
+            cac_cau_moi, bang_dap_an, chu_ky = _tao_mot_bien_the(
+                mcq_goc, essay_goc, rng
             )
-            da_moi = da_goc
-
-            if (
-                cau.loai_cau == "MCQ"
-                and all(lc_moi.get(k) for k in CAC_LUA_CHON)
-                and co_the_dao_lua_chon(lc_moi)
-            ):
-                thu_tu_goc = list(CAC_LUA_CHON)
-                rng.shuffle(thu_tu_goc)
-                lc_moi = {
-                    nhan_moi: cau.lua_chon[nhan_cu]
-                    for nhan_moi, nhan_cu in zip(CAC_LUA_CHON, thu_tu_goc)
-                }
-                if da_goc in thu_tu_goc:
-                    da_moi = CAC_LUA_CHON[thu_tu_goc.index(da_goc)]
-
-            cac_cau_moi.append(
-                replace(cau, thu_tu=stt, lua_chon=lc_moi, dap_an_dung=da_moi)
-            )
-            bang_dap_an[stt] = da_moi
+            if chu_ky not in da_co:
+                break
+        da_co.add(chu_ky)
 
         ket_qua.append(
             MaDeThi(ma_de=ma_so, cac_cau=cac_cau_moi, bang_dap_an=bang_dap_an)

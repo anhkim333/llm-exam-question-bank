@@ -1,8 +1,10 @@
 from __future__ import annotations
 
 import logging
+import math
+from collections.abc import Callable
 from dataclasses import asdict, dataclass
-from typing import Any, Callable
+from typing import Any
 
 from core.clean import chuan_hoa_clo, clean_question
 
@@ -12,7 +14,7 @@ TRONG_SO_STS = 0.70
 TRONG_SO_BLOOM = 0.15
 TRONG_SO_CLO = 0.15
 
-SO_UNG_VIEN_LOC_THO_MAC_DINH = 50
+SO_UNG_VIEN_LOC_THO_MAC_DINH = 100
 
 NGUONG_RAT_LIEN_QUAN = 0.75
 NGUONG_LIEN_QUAN = 0.50
@@ -97,7 +99,8 @@ def tinh_diem_lien_quan(
     clo_muc_tieu: str | None = None,
 ) -> tuple[float, float, float]:
     """Tính (diem_lien_quan, match_bloom, match_clo) với chuẩn hóa trọng số khi thiếu bộ lọc."""
-    sim = max(0.0, min(1.0, float(diem_cosine)))
+    cos_tho = float(diem_cosine)
+    sim = max(0.0, min(1.0, cos_tho)) if math.isfinite(cos_tho) else 0.0
     tong_trong_so = TRONG_SO_STS
     tong_diem = TRONG_SO_STS * sim
 
@@ -142,8 +145,8 @@ def tim_kiem_lien_quan(
     truy_van_sach = clean_question(truy_van)["clean_text"]
     vector = pt.ma_hoa(truy_van_sach)
 
-    # Luôn lấy đủ rộng (ít nhất 50 hoặc 5 * top_k) để re-rank không làm rơi câu khớp Bloom/CLO
-    can_lay = max(int(so_ung_vien_loc_tho), top_k * 5)
+    # Luôn lấy đủ rộng (ít nhất 100 hoặc 5 * top_k) để re-rank không làm rơi câu khớp Bloom/CLO
+    can_lay = max(SO_UNG_VIEN_LOC_THO_MAC_DINH, int(so_ung_vien_loc_tho), top_k * 5)
     if ma_cau_hoi_bo_qua is not None:
         can_lay += 1
 
@@ -160,7 +163,8 @@ def tim_kiem_lien_quan(
 
     da_cham: list[CauHoiLienQuan] = []
     for d in dong_tho:
-        cos = max(-1.0, min(1.0, float(d["diem_tuong_dong"])))
+        cos_tho = float(d["diem_tuong_dong"])
+        cos = max(-1.0, min(1.0, cos_tho)) if math.isfinite(cos_tho) else 0.0
         diem_lq, m_bloom, m_clo = tinh_diem_lien_quan(
             cos,
             ma_muc_do_cau=int(d["ma_muc_do"]),
