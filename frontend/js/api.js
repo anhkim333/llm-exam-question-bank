@@ -11,32 +11,76 @@
       { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]
     ));
 
+  function setApiStatus(connected) {
+    const st = $('api-status');
+    if (!st) return;
+    st.textContent = connected ? 'Đã kết nối API' : 'Chưa kết nối API';
+    st.className = connected ? 'pill pill-on' : 'pill pill-off';
+  }
+
+  function extractErrorMessage(data, fallback) {
+    const detail = data?.detail;
+    if (typeof detail === 'string' && detail.trim()) return detail.trim();
+    if (Array.isArray(detail) && detail.length) {
+      const parts = detail
+        .map((e) => {
+          if (typeof e === 'string') return e;
+          if (e && typeof e === 'object') {
+            const loc = Array.isArray(e.loc)
+              ? e.loc.filter((p) => p !== 'body' && p !== 'query' && p !== 'path').join('.')
+              : '';
+            const msg = typeof e.msg === 'string' ? e.msg : JSON.stringify(e);
+            return loc ? `${loc}: ${msg}` : msg;
+          }
+          return String(e);
+        })
+        .filter(Boolean);
+      if (parts.length) return parts.join('; ');
+    }
+    if (detail && typeof detail === 'object') {
+      if (typeof detail.msg === 'string' && detail.msg.trim()) return detail.msg.trim();
+      if (typeof detail.message === 'string' && detail.message.trim()) return detail.message.trim();
+      return JSON.stringify(detail);
+    }
+    return fallback;
+  }
+
+  async function safeFetch(path, options = {}) {
+    let res;
+    try {
+      res = await fetch(`${API_BASE}${path}`, options);
+    } catch {
+      setApiStatus(false);
+      throw new Error(`Không kết nối được tới máy chủ API (${API_BASE}). Hãy kiểm tra uvicorn đang chạy.`);
+    }
+    setApiStatus(true);
+    return res;
+  }
+
   async function api(path, options = {}) {
     const isForm = options.body instanceof FormData;
     const headers = isForm ? {} : { 'Content-Type': 'application/json' };
-    const res = await fetch(`${API_BASE}${path}`, {
+    const res = await safeFetch(path, {
       ...options,
       headers: { ...headers, ...(options.headers || {}) },
     });
     const data = await res.json().catch(() => ({}));
     if (!res.ok) {
-      const msg = Array.isArray(data.detail)
-        ? data.detail.map((e) => e.msg).join('; ')
-        : data.detail || `Lỗi HTTP ${res.status}`;
-      throw new Error(msg);
+      throw new Error(extractErrorMessage(data, `Lỗi HTTP ${res.status}`));
     }
     return data;
   }
 
   async function downloadFile(path, options = {}, fallbackName = 'de_thi.docx') {
-    const res = await fetch(`${API_BASE}${path}`, options);
+    const res = await safeFetch(path, options);
     if (!res.ok) {
       const data = await res.json().catch(() => ({}));
-      throw new Error(data.detail || `Không tải được file (HTTP ${res.status})`);
+      throw new Error(extractErrorMessage(data, `Không tải được file (HTTP ${res.status})`));
     }
     const cd = res.headers.get('Content-Disposition') || '';
-    const match = cd.match(/filename="?([^"]+)"?/i);
-    const filename = match ? match[1] : fallbackName;
+    const match = cd.match(/(?:^|;\s*)filename="?([^";\r\n]+)"?/i);
+    const rawName = match ? match[1].trim().replace(/[\\/]+/g, '_') : '';
+    const filename = rawName || fallbackName;
     const blob = await res.blob();
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
@@ -60,12 +104,15 @@
   function setBusy(btn, busy, label = 'Đang xử lý...') {
     if (!btn) return;
     if (busy) {
-      btn.dataset.orig = btn.textContent;
+      if (!btn.dataset.orig) btn.dataset.orig = btn.textContent;
       btn.disabled = true;
       btn.textContent = label;
     } else {
       btn.disabled = false;
-      if (btn.dataset.orig) btn.textContent = btn.dataset.orig;
+      if (btn.dataset.orig) {
+        btn.textContent = btn.dataset.orig;
+        delete btn.dataset.orig;
+      }
     }
   }
 
@@ -101,7 +148,7 @@
         ? target
         : state.courses[0].ma_mon_hoc;
       sel.innerHTML = state.courses
-        .map((c) => `<option value="${esc(c.ma_mon_hoc)}">${esc(c.ma_mon_hoc)} — ${esc(c.ten_mon_hoc)} (${c.so_cau ?? 0})</option>`)
+        .map((c) => `<option value="${esc(c.ma_mon_hoc)}">${esc(c.ma_mon_hoc)} — ${esc(c.ten_mon_hoc)} (${esc(c.so_cau ?? 0)})</option>`)
         .join('');
       sel.value = state.selectedCourse;
     }
@@ -122,16 +169,18 @@
       notifyCatalog();
     });
 
-    const st = $('api-status');
     try {
       await api('/api/health');
-      st.textContent = 'Đã kết nối API';
-      st.className = 'pill pill-on';
+    } catch (err) {
+      setApiStatus(false);
+      toast(err.message, 'err');
+      return;
+    }
+
+    try {
       await refreshCatalog();
-    } catch {
-      st.textContent = 'Chưa kết nối API';
-      st.className = 'pill pill-off';
-      toast('Chưa kết nối được FastAPI (http://127.0.0.1:8000). Hãy bật uvicorn.', 'err');
+    } catch (err) {
+      toast(err.message, 'err');
     }
   }
 

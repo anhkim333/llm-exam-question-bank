@@ -1,10 +1,11 @@
 from __future__ import annotations
 
 import logging
+from collections.abc import Awaitable, Callable
 from contextlib import asynccontextmanager
 
 import psycopg2
-from fastapi import FastAPI, Request
+from fastapi import FastAPI, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
@@ -34,18 +35,7 @@ app = FastAPI(
     lifespan=lifespan,
 )
 
-# Mở CORS để Frontend (mở trực tiếp file HTML hoặc qua localhost) gọi được API
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=["*"],
-    allow_credentials=False,
-    allow_methods=["*"],
-    allow_headers=["*"],
-)
-
-
-@app.exception_handler(psycopg2.OperationalError)
-async def xu_ly_loi_ket_noi_db(_: Request, exc: psycopg2.OperationalError):
+def _phan_hoi_loi_ket_noi_db(exc: Exception) -> JSONResponse:
     logger.error("Lỗi kết nối PostgreSQL: %s", exc)
     return JSONResponse(
         status_code=503,
@@ -53,6 +43,49 @@ async def xu_ly_loi_ket_noi_db(_: Request, exc: psycopg2.OperationalError):
             "detail": "Không thể kết nối cơ sở dữ liệu PostgreSQL. Hãy kiểm tra Docker / dịch vụ DB."
         },
     )
+
+
+@app.middleware("http")
+async def bat_loi_he_thong_trong_cors(
+    request: Request,
+    call_next: Callable[[Request], Awaitable[Response]],
+) -> Response:
+    # Đăng ký trước CORSMiddleware để CORSMiddleware bọc ngoài cùng,
+    # đảm bảo phản hồi lỗi 500/503 vẫn giữ header CORS thay vì trình duyệt báo "Failed to fetch".
+    try:
+        return await call_next(request)
+    except (psycopg2.OperationalError, psycopg2.InterfaceError) as exc:
+        return _phan_hoi_loi_ket_noi_db(exc)
+    except Exception:
+        logger.exception(
+            "Lỗi hệ thống không lường trước tại %s %s",
+            request.method,
+            request.url.path,
+        )
+        return JSONResponse(
+            status_code=500,
+            content={
+                "detail": "Lỗi hệ thống nội bộ. Vui lòng thử lại hoặc kiểm tra log máy chủ."
+            },
+        )
+
+
+# Mở CORS để Frontend (mở trực tiếp file HTML hoặc qua localhost) gọi được API.
+# Đặt sau middleware bắt lỗi để CORSMiddleware luôn là lớp ngoài cùng.
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_credentials=False,
+    allow_methods=["*"],
+    allow_headers=["*"],
+    expose_headers=["Content-Disposition"],
+)
+
+
+@app.exception_handler(psycopg2.OperationalError)
+@app.exception_handler(psycopg2.InterfaceError)
+async def xu_ly_loi_ket_noi_db(_: Request, exc: Exception) -> JSONResponse:
+    return _phan_hoi_loi_ket_noi_db(exc)
 
 
 @app.get("/api/health", tags=["Hệ thống"])
