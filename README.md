@@ -131,14 +131,6 @@ pre-commit run --all-files
 | Đổi `DB_NAME`, `DB_USER` hoặc `DB_PASSWORD` trong `.env` nhưng không kết nối được | Các biến này chỉ áp dụng khi tạo volume PostgreSQL lần đầu; chạy lệnh tạo lại bên dưới |
 | Web báo `Chưa kết nối API` | Kiểm tra `uvicorn` đang chạy ở cổng `8000` |
 
-Nâng cấp CSDL cũ để hỗ trợ câu hỏi nhiều ý (**không mất dữ liệu cũ**):
-
-```cmd
-docker exec -i sqb_postgres psql -U sqb_user -d smart_question_bank < database\migrate_multi_part.sql
-```
-
-*(Trên PowerShell, dùng: `Get-Content database\migrate_multi_part.sql -Raw | docker exec -i sqb_postgres psql -U sqb_user -d smart_question_bank`)*
-
 Tạo lại CSDL sạch từ đầu (**xóa toàn bộ dữ liệu cũ**):
 
 ```bash
