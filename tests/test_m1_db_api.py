@@ -373,7 +373,7 @@ def test_main_cors_expose_content_disposition_va_giu_cors_khi_loi(
     assert "secret internal failure" not in detail_500
 
 
-def test_schema_va_migration_cau_hoi_nhieu_y() -> None:
+def test_schema_cau_hoi_nhieu_y_trong_init_db() -> None:
     from pathlib import Path
 
     root = Path(__file__).resolve().parent.parent
@@ -381,15 +381,8 @@ def test_schema_va_migration_cau_hoi_nhieu_y() -> None:
     assert "ma_cau_cha" in init_sql
     assert "thu_tu_y" in init_sql
     assert "REFERENCES cau_hoi(ma_cau_hoi) ON DELETE CASCADE" in init_sql
-    assert "idx_cau_hoi_cha" in init_sql
-
-    mig_path = root / "database" / "migrate_multi_part.sql"
-    assert mig_path.exists()
-    mig_sql = mig_path.read_text(encoding="utf-8")
-    assert "ALTER TABLE cau_hoi" in mig_sql
-    assert "ADD COLUMN IF NOT EXISTS ma_cau_cha" in mig_sql
-    assert "ADD COLUMN IF NOT EXISTS thu_tu_y" in mig_sql
-    assert "CREATE INDEX IF NOT EXISTS idx_cau_hoi_cha" in mig_sql
+    assert "CREATE INDEX IF NOT EXISTS idx_cau_hoi_cha" in init_sql
+    assert "WHERE ma_cau_cha IS NOT NULL" in init_sql
 
 
 def test_db_insert_question_ho_tro_cha_khong_vector_va_y_con(
