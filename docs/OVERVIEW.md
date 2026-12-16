@@ -165,6 +165,8 @@ Lưu ý: khóa của `rang_buoc_chuong` là `ma_chuong` trong CSDL (lấy từ `
 
 Văn bản đã tách từ chỉ dùng khi mã hóa, không lưu vào CSDL. Cột `ten_model` đảm bảo không so lẫn vector của các mô hình khác nhau.
 
+core/embed.py đóng vai trò lớp bọc mã hóa vector, giúp thay mô hình embedding tập trung tại một điểm; lưu ý đồng bộ số chiều vector(768) ở CSDL nếu đổi sang mô hình khác chiều.
+
 #### [`db.py`](../core/db.py) — truy cập dữ liệu
 
 | Nhóm | Hàm |
@@ -219,14 +221,14 @@ Bốn nhóm luật hậu kiểm trong `sts_rules.py`:
 Định nghĩa tại [`database/init_db.sql`](../database/init_db.sql): 7 bảng, sử dụng extension `vector`.
 
 ```mermaid
-erDiagram
-    mon_hoc ||--o{ chuong : "có"
-    chuong ||--o{ cau_hoi : "chứa"
-    muc_do_bloom ||--o{ cau_hoi : "phân mức"
-    mon_hoc ||--o{ de_thi : "có"
-    de_thi ||--o{ chi_tiet_de_thi : "gồm"
-    cau_hoi ||--o{ chi_tiet_de_thi : "được dùng"
-    cau_hoi ||--o{ lich_su_kiem_tra_trung : "đối chiếu"
+flowchart LR
+    MH[mon_hoc] -->|1-N| CH[chuong]
+    MH -->|1-N| DT[de_thi]
+    CH -->|1-N| Q[cau_hoi]
+    BL[muc_do_bloom] -->|1-N| Q
+    DT -->|1-N| CT[chi_tiet_de_thi]
+    Q -->|1-N| CT
+    Q -->|1-N| LS[lich_su_kiem_tra_trung]
 ```
 
 | Bảng | Các cột chính |
@@ -305,6 +307,7 @@ Tổng số ca kiểm thử `pytest` offline thực thi hiện tại là **97 pa
 * Thao tác tạo học phần mới thực hiện qua API (`POST /api/mon-hoc` trên Swagger) nhằm giữ giao diện web tối giản, dễ sử dụng cho giảng viên.
 * Các ngưỡng mặc định (`0.85`, `0.65`, `0.70`) là cấu hình khởi tạo và có thể hiệu chỉnh thêm bằng bộ 14 cặp kiểm thử `CapTrung_TestSTS` trong file mẫu.
 * Chỉ mục duy nhất `uq_cau_hoi_ma_bam` ở tầng CSDL chặn trùng mã băm trong cùng một chương; kiểm tra trùng mã băm toàn học phần được xử lý ở tầng ứng dụng.
+* mô hình bkai-foundation-models/vietnamese-bi-encoder hiện dùng làm mô hình khởi tạo/thử nghiệm cho tiếng Việt; khi cần nâng cấp hoặc đổi mô hình embedding khác, chỉ cần cập nhật tại core/embed.py (và đồng bộ kích thước vector trong CSDL nếu đổi số chiều).
 
 ## 8. Định hướng mở rộng
 
@@ -312,4 +315,7 @@ Các tính năng sau **chưa triển khai** trong phiên bản hiện tại:
 
 * So sánh độ tương đồng đa phương thức cho câu hỏi có hình vẽ/sơ đồ (kết hợp embedding văn bản và embedding ảnh).
 * Giao diện Web và bộ đọc file Word (`.docx`) cho câu hỏi nhiều ý `GROUP_ESSAY` / `GROUP_MCQ` (tầng CSDL, Excel, Solver và xuất `.docx` đã hoàn thiện).
+* Phân quyền vai trò (Giảng viên ra đề, Trưởng bộ môn duyệt đề, Quản trị viên).
+=======
+* Hỗ trợ câu tự luận nhiều ý cha–con thuộc nhiều chương khác nhau (bổ sung bảng nối `cau_hoi_chuong` hoặc khóa đệ quy `ma_cau_cha`).
 * Phân quyền vai trò (Giảng viên ra đề, Trưởng bộ môn duyệt đề, Quản trị viên).
