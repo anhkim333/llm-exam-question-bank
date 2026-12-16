@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import random
+import time
 from collections import Counter, defaultdict
 from collections.abc import Mapping
 from typing import Any
@@ -8,6 +9,7 @@ from typing import Any
 from core.exam_generation.models import (
     SO_BUOC_DUYET_TOI_DA,
     TEN_BLOOM_MAC_DINH,
+    THOI_GIAN_GIAI_TOI_DA_GIAY,
     MaTranDeThi,
     trich_clo,
     trich_loai_cau,
@@ -122,12 +124,29 @@ def _chon_nhom_chat_nhat(
     return True, nhom_chat_nhat
 
 
+def _tran_suc_chua_con_lai(
+    kha_dung: list[int],
+    mang_thuoc_tinh: list[Any],
+    dem_hien_tai: Mapping[Any, int],
+    rang_buoc: Mapping[Any, tuple[int, int]],
+) -> int:
+    """Tính số câu tối đa còn chọn được từ kha_dung (gồm cả phần ngoài rang_buoc)."""
+    dem_kd = Counter(mang_thuoc_tinh[i] for i in kha_dung)
+    ngoai = sum(sl for khoa, sl in dem_kd.items() if khoa not in rang_buoc)
+    trong = sum(
+        min(dem_kd.get(khoa, 0), max(0, hi - dem_hien_tai.get(khoa, 0)))
+        for khoa, (_, hi) in rang_buoc.items()
+    )
+    return ngoai + trong
+
+
 def giai_chon_cau(
     ung_vien: list[dict[str, Any]],
     xung_dot_theo_id: dict[int, set[int]],
     ma_tran: MaTranDeThi,
     seed: int,
     max_buoc: int = SO_BUOC_DUYET_TOI_DA,
+    timeout_giay: float | None = THOI_GIAN_GIAI_TOI_DA_GIAY,
 ) -> list[dict[str, Any]] | None:
     """Giải chọn đúng tong_so_cau câu thỏa ma trận & tránh xung đột (Backtracking + MRV)."""
     rng = random.Random(seed)
@@ -188,6 +207,12 @@ def giai_chon_cau(
     bi_xung_dot = [0] * so_uv
     ket_qua_idx: list[int] = []
     so_buoc = 0
+    han_gio = (
+        time.monotonic() + max(0.0, float(timeout_giay))
+        if timeout_giay is not None
+        else None
+    )
+    het_ngan_sach = False
 
     def _co_the_chon(i: int) -> bool:
         if not hop_le_tinh[i] or da_chon_co[i] or bi_xung_dot[i] > 0:
@@ -203,12 +228,10 @@ def giai_chon_cau(
         ):
             return False
         cl = clo_cua[i]
-        if (
+        return not (
             cl in ma_tran.rang_buoc_clo
             and dem_clo[cl] >= ma_tran.rang_buoc_clo[cl][1]
-        ):
-            return False
-        return True
+        )
 
     def _cap_nhat_trang_thai(idx: int, delta: int) -> None:
         da_chon_co[idx] = delta > 0
@@ -222,13 +245,7 @@ def giai_chon_cau(
         dem_clo[clo_cua[idx]] += delta
 
     def _quay_lui(so_da_chon: int) -> bool:
-        nonlocal so_buoc
-        if so_da_chon == tong_can:
-            return True
-        so_buoc += 1
-        if so_buoc > max_buoc:
-            return False
-
+        nonlocal so_buoc, het_ngan_sach
         con_lai = tong_can - so_da_chon
         thieu_ch = sum(
             max(0, lo - dem_chuong[c]) for c, (lo, _) in ma_tran.rang_buoc_chuong.items()
@@ -238,9 +255,32 @@ def giai_chon_cau(
         )
         if thieu_ch > con_lai or thieu_cl > con_lai:
             return False
+        if so_da_chon == tong_can:
+            return True
+
+        so_buoc += 1
+        if so_buoc > max_buoc or (han_gio is not None and time.monotonic() >= han_gio):
+            het_ngan_sach = True
+            return False
 
         kha_dung = [i for i in range(so_uv) if _co_the_chon(i)]
         if len(kha_dung) < con_lai:
+            return False
+        if (
+            ma_tran.rang_buoc_chuong
+            and _tran_suc_chua_con_lai(
+                kha_dung, chuong_cua, dem_chuong, ma_tran.rang_buoc_chuong
+            )
+            < con_lai
+        ):
+            return False
+        if (
+            ma_tran.rang_buoc_clo
+            and _tran_suc_chua_con_lai(
+                kha_dung, clo_cua, dem_clo, ma_tran.rang_buoc_clo
+            )
+            < con_lai
+        ):
             return False
 
         yeu_cau: list[tuple[list[Any], Any, int]] = []
@@ -275,6 +315,8 @@ def giai_chon_cau(
             _cap_nhat_trang_thai(idx, -1)
             hop_le_tinh[idx] = False
             da_khoa_tam.append(idx)
+            if het_ngan_sach:
+                break
 
         for idx in da_khoa_tam:
             hop_le_tinh[idx] = True

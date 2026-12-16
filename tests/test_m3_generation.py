@@ -12,12 +12,14 @@ from api import routes_m3
 from api.schemas import LuuDeThiRequest, SinhDeRequest, XuatDeTruocRequest
 from core.exam_generation import exam_export
 from core.exam_generation.question_gen import (
+    CauHoiTrongDe,
     MaTranDeThi,
     PhuThuocSinhDe,
     co_the_dao_lua_chon,
     kiem_tra_kha_thi,
     kiem_tra_ma_tran,
     phan_bo_diem,
+    sinh_cac_ma_de,
     sinh_de_tu_dong,
 )
 
@@ -241,3 +243,704 @@ def test_routes_m3_schemas_luu_404_va_xuat(monkeypatch: pytest.MonkeyPatch) -> N
     with pytest.raises(HTTPException) as exc_400:
         routes_m3.xuat_de_xem_truoc(XuatDeTruocRequest(loai="de", cac_cau=[]))
     assert exc_400.value.status_code == 400
+
+
+# ---------- 4. Hồi quy Đợt 2: Lát cắt 2 (models.py & variants.py) ----------
+
+
+@pytest.mark.parametrize(
+    "ma_tran_sai",
+    [
+        MaTranDeThi(ma_mon_hoc="DSA", tieu_de="Đề", tong_so_cau=150, tong_diem=1.0),
+        MaTranDeThi(ma_mon_hoc="DSA", tieu_de="Đề", tong_so_cau=1, tong_diem=0.004),
+        MaTranDeThi(ma_mon_hoc="DSA", tieu_de="Đề", tong_so_cau=5, tong_diem=10.125),
+        MaTranDeThi(
+            ma_mon_hoc="DSA", tieu_de="Đề", tong_so_cau=4, phan_bo_bloom={1: 0, 2: 0}
+        ),
+        MaTranDeThi(
+            ma_mon_hoc="DSA",
+            tieu_de="Đề",
+            tong_so_cau=4,
+            so_cau_loai={"MCQ": 0, "ESSAY": 0},
+        ),
+        MaTranDeThi(
+            ma_mon_hoc="DSA",
+            tieu_de="Đề",
+            tong_so_cau=4,
+            rang_buoc_clo={"clo 1": (1, 2), "CLO1": (0, 1)},
+        ),
+    ],
+)
+def test_kiem_tra_ma_tran_chan_diem_nho_dict_0_va_clo_trung(
+    ma_tran_sai: MaTranDeThi,
+) -> None:
+    with pytest.raises(ValueError):
+        kiem_tra_ma_tran(ma_tran_sai)
+
+
+def test_kiem_tra_ma_tran_tu_suy_loai_cau_va_cho_phep_bloom_rong() -> None:
+    mt = kiem_tra_ma_tran(
+        MaTranDeThi(
+            ma_mon_hoc="DSA",
+            tieu_de="Đề",
+            tong_so_cau=4,
+            phan_bo_bloom={},
+            so_cau_loai={"MCQ": 4},
+            loai_cau=None,
+        )
+    )
+    assert mt.loai_cau == "MCQ"
+    assert mt.phan_bo_bloom == {}
+
+
+def test_phan_bo_diem_chan_cau_0_diem() -> None:
+    with pytest.raises(ValueError):
+        phan_bo_diem(150, 1.0)
+    with pytest.raises(ValueError):
+        phan_bo_diem(1, 0.004)
+
+
+@pytest.mark.parametrize(
+    "phuong_an_co_dinh",
+    [
+        "Cả A, B và C",
+        "A và B đều đúng",
+        "A, B đều sai",
+        "Cả 2 phương án trên",
+        "Cả hai ý trên",
+        "Các ý trên",
+        "Các câu trên",
+        "Tất cả đúng",
+        "Tất cả sai",
+        "Không câu nào đúng",
+        "All of the above",
+        "None of the above",
+        "Both A and B",
+    ],
+)
+def test_co_the_dao_lua_chon_chan_mau_co_dinh_mo_rong(phuong_an_co_dinh: str) -> None:
+    assert not co_the_dao_lua_chon(
+        {"A": "X", "B": "Y", "C": "Z", "D": phuong_an_co_dinh}
+    )
+
+
+@pytest.mark.parametrize(
+    "phuong_an_dsa",
+    [
+        "Nút A và B kề nhau",
+        "Đỉnh A, B có cạnh nối trực tiếp",
+    ],
+)
+def test_co_the_dao_lua_chon_khong_khoa_oan_dsa(phuong_an_dsa: str) -> None:
+    assert co_the_dao_lua_chon({"A": phuong_an_dsa, "B": "X", "C": "Y", "D": "Z"})
+
+
+def test_sinh_cac_ma_de_tranh_trung_dap_an_khong_chuan_va_ma_chu() -> None:
+    c1 = CauHoiTrongDe(
+        1, 1, "DSA-0001", 1, 1, "Ch1", 1, "NB", "CLO1", "ESSAY", "Q1", {}, "HD1", 5.0
+    )
+    c2 = CauHoiTrongDe(
+        2, 2, "DSA-0002", 1, 1, "Ch1", 2, "TH", "CLO1", "ESSAY", "Q2", {}, "HD2", 5.0
+    )
+    for seed in range(1, 11):
+        ds = sinh_cac_ma_de([c1, c2], so_ma_de=2, khoa_ngau_nhien=seed)
+        thu_tu_1 = [c.ma_cau_hoi for c in ds[0].cac_cau]
+        thu_tu_2 = [c.ma_cau_hoi for c in ds[1].cac_cau]
+        assert thu_tu_1 != thu_tu_2
+
+    ds4 = sinh_cac_ma_de([c1, c2], so_ma_de=4, khoa_ngau_nhien=2026)
+    assert len(ds4) == 4
+
+    mcq_cham = CauHoiTrongDe(
+        1,
+        10,
+        "DSA-0010",
+        1,
+        1,
+        "Ch1",
+        1,
+        "NB",
+        "CLO1",
+        "MCQ",
+        "Stack theo cơ chế nào?",
+        {"A": "FIFO", "B": "LIFO", "C": "LRU", "D": "RR"},
+        "B.",
+        5.0,
+    )
+    mcq_loi = CauHoiTrongDe(
+        2,
+        11,
+        "DSA-0011",
+        1,
+        1,
+        "Ch1",
+        1,
+        "NB",
+        "CLO1",
+        "MCQ",
+        "Câu có đáp án lỗi",
+        {"A": "Mot", "B": "Hai", "C": "Ba", "D": "Bon"},
+        "KHONG_HOP_LE",
+        5.0,
+    )
+    kq_mcq = sinh_cac_ma_de([mcq_cham, mcq_loi], so_ma_de=1, khoa_ngau_nhien=99)[0]
+    theo_id = {c.ma_cau_hoi: c for c in kq_mcq.cac_cau}
+    assert theo_id[10].dap_an_dung in {"A", "B", "C", "D"}
+    assert theo_id[10].lua_chon[theo_id[10].dap_an_dung] == "LIFO"
+    assert theo_id[11].lua_chon == {"A": "Mot", "B": "Hai", "C": "Ba", "D": "Bon"}
+
+    de_6 = [
+        CauHoiTrongDe(
+            i, i, f"DSA-{i:04d}", 1, 1, "Ch1", 1, "NB", "CLO1", "ESSAY", f"Q{i}", {}, f"A{i}", 1.0
+        )
+        for i in range(1, 7)
+    ]
+    ma_chu = sinh_cac_ma_de(de_6, khoa_ngau_nhien="DSA_01", danh_sach_ma_de=["A1", "A2"])
+    assert [m.ma_de for m in ma_chu] == ["A1", "A2"]
+    assert [c.ma_cau_hoi for c in ma_chu[0].cac_cau] != [
+        c.ma_cau_hoi for c in ma_chu[1].cac_cau
+    ]
+
+
+# ---------- 5. Hồi quy Đợt 2: Lát cắt 3 (solver.py) ----------
+
+
+def test_solver_ma_tran_vo_nghiem_giao_chuong_clo_tra_none() -> None:
+    from core.exam_generation.solver import giai_chon_cau
+
+    uv = [
+        {
+            "ma_cau_hoi": 1,
+            "ma_chuong": 1,
+            "ma_muc_do": 1,
+            "clo": "CLO2",
+            "loai_cau": "MCQ",
+            "noi_dung": "Q1",
+            "dap_an": {},
+        },
+        {
+            "ma_cau_hoi": 2,
+            "ma_chuong": 2,
+            "ma_muc_do": 1,
+            "clo": "CLO1",
+            "loai_cau": "MCQ",
+            "noi_dung": "Q2",
+            "dap_an": {},
+        },
+    ]
+    mt = kiem_tra_ma_tran(
+        MaTranDeThi(
+            ma_mon_hoc="DSA",
+            tieu_de="Đề giao vô nghiệm",
+            tong_so_cau=1,
+            rang_buoc_chuong={1: (1, 1)},
+            rang_buoc_clo={"CLO1": (1, 1)},
+        )
+    )
+    assert giai_chon_cau(uv, {}, mt, seed=42) is None
+
+
+def test_solver_giao_bloom_chuong_clo_cuoi_slot_khong_vi_pham() -> None:
+    from core.exam_generation.solver import giai_chon_cau
+
+    uv_vo_nghiem = [
+        {"ma_cau_hoi": 1, "ma_chuong": 1, "ma_muc_do": 1, "clo": "CLO2", "loai_cau": "MCQ", "noi_dung": "Q1", "dap_an": {}},
+        {"ma_cau_hoi": 2, "ma_chuong": 2, "ma_muc_do": 2, "clo": "CLO2", "loai_cau": "MCQ", "noi_dung": "Q2", "dap_an": {}},
+        {"ma_cau_hoi": 3, "ma_chuong": 1, "ma_muc_do": 2, "clo": "CLO1", "loai_cau": "MCQ", "noi_dung": "Q3", "dap_an": {}},
+    ]
+    mt = kiem_tra_ma_tran(
+        MaTranDeThi(
+            ma_mon_hoc="DSA",
+            tieu_de="Đề giao 3 chiều",
+            tong_so_cau=2,
+            phan_bo_bloom={1: 1, 2: 1},
+            rang_buoc_chuong={1: (1, 2), 2: (1, 2)},
+            rang_buoc_clo={"CLO1": (1, 2)},
+        )
+    )
+    assert giai_chon_cau(uv_vo_nghiem, {}, mt, seed=7) is None
+
+    uv_co_nghiem = [
+        *uv_vo_nghiem,
+        {"ma_cau_hoi": 4, "ma_chuong": 1, "ma_muc_do": 1, "clo": "CLO1", "loai_cau": "MCQ", "noi_dung": "Q4", "dap_an": {}},
+    ]
+    kq = giai_chon_cau(uv_co_nghiem, {}, mt, seed=7)
+    assert kq is not None
+    assert {c["ma_cau_hoi"] for c in kq} == {2, 4}
+
+
+def test_solver_cat_tia_tran_chuong_nhanh_va_khong_cat_oan_ngoai() -> None:
+    import time
+
+    from core.exam_generation.solver import giai_chon_cau
+
+    uv_clique = [
+        {
+            "ma_cau_hoi": i,
+            "ma_chuong": 1 if i <= 40 else 2,
+            "ma_muc_do": 1,
+            "clo": "CLO1",
+            "loai_cau": "MCQ",
+            "noi_dung": f"Q{i}",
+            "dap_an": {},
+        }
+        for i in range(1, 81)
+    ]
+    xd_clique = {i: set(range(1, 41)) - {i} for i in range(1, 41)}
+    mt_clique = kiem_tra_ma_tran(
+        MaTranDeThi(
+            ma_mon_hoc="DSA",
+            tieu_de="Test cắt tỉa trần",
+            tong_so_cau=10,
+            rang_buoc_chuong={1: (1, 5), 2: (0, 5)},
+        )
+    )
+    t0 = time.monotonic()
+    kq_clique = giai_chon_cau(uv_clique, xd_clique, mt_clique, seed=1)
+    thoi_gian = time.monotonic() - t0
+    assert kq_clique is None
+    assert thoi_gian < 0.5
+
+    # Phần 'ngoai' (Chương 3 & CLO2 không nằm trong rang_buoc_*) KHÔNG được bị cắt oan
+    uv_ngoai = [
+        {"ma_cau_hoi": 1, "ma_chuong": 1, "ma_muc_do": 1, "clo": "CLO1", "loai_cau": "MCQ", "noi_dung": "Q1", "dap_an": {}},
+        {"ma_cau_hoi": 2, "ma_chuong": 1, "ma_muc_do": 1, "clo": "CLO1", "loai_cau": "MCQ", "noi_dung": "Q2", "dap_an": {}},
+        {"ma_cau_hoi": 3, "ma_chuong": 3, "ma_muc_do": 1, "clo": "CLO2", "loai_cau": "MCQ", "noi_dung": "Q3", "dap_an": {}},
+        {"ma_cau_hoi": 4, "ma_chuong": 3, "ma_muc_do": 1, "clo": "CLO2", "loai_cau": "MCQ", "noi_dung": "Q4", "dap_an": {}},
+        {"ma_cau_hoi": 5, "ma_chuong": 3, "ma_muc_do": 1, "clo": "CLO2", "loai_cau": "MCQ", "noi_dung": "Q5", "dap_an": {}},
+    ]
+    mt_ngoai = kiem_tra_ma_tran(
+        MaTranDeThi(
+            ma_mon_hoc="DSA",
+            tieu_de="Test phần ngoài",
+            tong_so_cau=4,
+            rang_buoc_chuong={1: (0, 1)},
+            rang_buoc_clo={"CLO1": (0, 1)},
+        )
+    )
+    kq_ngoai = giai_chon_cau(uv_ngoai, {}, mt_ngoai, seed=1)
+    assert kq_ngoai is not None and len(kq_ngoai) == 4
+
+
+def test_solver_ton_trong_timeout_va_giu_chu_ky_cu() -> None:
+    from core.exam_generation.solver import giai_chon_cau
+
+    uv = _tao_ung_vien(12)
+    mt = kiem_tra_ma_tran(
+        MaTranDeThi(ma_mon_hoc="DSA", tieu_de="Timeout", tong_so_cau=4)
+    )
+    # timeout_giay <= 0 hoặc hết giờ tức thời đều trả None an toàn
+    assert giai_chon_cau(uv, {}, mt, seed=1, timeout_giay=0.0) is None
+    # Chữ ký 4 tham số cũ vẫn hoạt động
+    kq_cu = giai_chon_cau(uv, {}, mt, 1)
+    assert kq_cu is not None and len(kq_cu) == 4
+
+
+# ---------- 6. Hồi quy Đợt 2: Lát cắt 4 (db.py & question_gen.py) ----------
+
+
+def test_db_exam_candidates_va_conflict_loc_vector_va_ten_model(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from collections.abc import Iterator
+    from contextlib import contextmanager
+
+    from core import db
+
+    calls: list[tuple[str, Any]] = []
+
+    class _FakeCursor:
+        def execute(self, sql: str, params: Any = None) -> None:
+            calls.append((sql, params))
+
+        def fetchall(self) -> list[Any]:
+            return []
+
+        def fetchone(self) -> Any:
+            return None
+
+    @contextmanager
+    def _fake_ctx() -> Iterator[_FakeCursor]:
+        yield _FakeCursor()
+
+    monkeypatch.setattr(db, "_db_cursor", _fake_ctx)
+
+    assert db.get_exam_candidates(" dsa ") == []
+    assert "ch.vector_noi_dung IS NOT NULL" in calls[-1][0]
+
+    assert db.get_conflict_pairs([1, 2], 0.7) == []
+    assert "a.ten_model IS NOT DISTINCT FROM b.ten_model" in calls[-1][0]
+
+    assert db.get_max_pair_similarity([1, 2]) is None
+    assert "a.ten_model IS NOT DISTINCT FROM b.ten_model" in calls[-1][0]
+
+
+def test_sinh_de_loc_ung_vien_tinh_truoc_precheck_va_xung_dot() -> None:
+    uv_hon_hop = [
+        {
+            "ma_cau_hoi": i,
+            "ma_mon_hoc": "DSA",
+            "ma_chuong": 1,
+            "thu_tu_chuong": 1,
+            "ten_chuong": "Chương 1",
+            "ma_muc_do": 2 if i <= 5 else 1,
+            "ten_muc_do": "Mức",
+            "clo": "CLO1",
+            "loai_cau": "MCQ" if i <= 5 else "ESSAY",
+            "noi_dung": f"Câu {i}",
+            "dap_an": {"loai_cau": "MCQ" if i <= 5 else "ESSAY", "clo": "CLO1"},
+            "so_lan_da_dung": 0,
+        }
+        for i in range(1, 11)
+    ]
+    ghi_loai: list[str | None] = []
+    da_goi_xung_dot = False
+
+    def _lay_uv(_mon: str, *, loai_cau: str | None = None, **_k: Any) -> list[dict[str, Any]]:
+        ghi_loai.append(loai_cau)
+        return uv_hon_hop
+
+    def _lay_xd(_ids: list[int], _thr: float) -> list[tuple[int, int, float]]:
+        nonlocal da_goi_xung_dot
+        da_goi_xung_dot = True
+        return []
+
+    mt = MaTranDeThi(
+        ma_mon_hoc="DSA",
+        tieu_de="Đề lọc tĩnh",
+        tong_so_cau=5,
+        phan_bo_bloom={1: 5},
+        so_cau_loai={"MCQ": 5},
+        loai_cau=None,
+    )
+    kq = sinh_de_tu_dong(
+        mt,
+        phu_thuoc=PhuThuocSinhDe(lay_ung_vien=_lay_uv, lay_cap_xung_dot=_lay_xd),
+    )
+    assert ghi_loai == ["MCQ"]
+    assert kq.kha_thi is False
+    assert kq.so_ung_vien_hop_le == 0
+    assert da_goi_xung_dot is False
+
+    # Chương bị cấm (hi=0) phải bị lọc trước khi truyền ID sang lay_cap_xung_dot
+    ids_xung_dot: list[int] = []
+    uv_12 = _tao_ung_vien(12)
+    mt_cam_ch2 = MaTranDeThi(
+        ma_mon_hoc="DSA",
+        tieu_de="Cấm chương 2",
+        tong_so_cau=4,
+        rang_buoc_chuong={2: (0, 0)},
+        seed=5,
+    )
+    kq2 = sinh_de_tu_dong(
+        mt_cam_ch2,
+        phu_thuoc=PhuThuocSinhDe(
+            lay_ung_vien=lambda *_a, **_k: uv_12,
+            lay_cap_xung_dot=lambda ids, _thr: (ids_xung_dot.extend(ids), [])[1],
+        ),
+    )
+    assert kq2.kha_thi is True
+    ch2_ids = {u["ma_cau_hoi"] for u in uv_12 if u["ma_chuong"] == 2}
+    assert set(ids_xung_dot).isdisjoint(ch2_ids)
+
+
+# ---------- 7. Hồi quy Đợt 2: Lát cắt 5 (exam_export.py) ----------
+
+
+def test_xuat_docx_loc_ky_tu_dieu_khien_xml() -> None:
+    cac_cau = [
+        {
+            "thu_tu": 1,
+            "loai_cau": "MCQ",
+            "noi_dung": "Dòng 1\x0bDòng 2\x00\x07\ufffe\uffff",
+            "lua_chon": {"A": "A\x0c1", "B": "B\x0b2", "C": "C\x01\x7f", "D": "D"},
+            "dap_an_dung": "A",
+            "diem": 5.0,
+        },
+        {
+            "thu_tu": 2,
+            "loai_cau": "ESSAY",
+            "noi_dung": "Trình bày\x0bngăn xếp",
+            "dap_an_dung": "Ý 1\x0bÝ 2\x0cÝ 3\x00",
+            "diem": 5.0,
+        },
+    ]
+    raw_de = exam_export.xuat_de_thi_docx(
+        cac_cau,
+        tieu_de="Đề\x0bkiểm tra\x07",
+        ma_mon_hoc="DSA",
+        ten_mon_hoc="CTDL\x0cGT",
+        ten_truong="TRƯỜNG\x00UNETI",
+        ten_khoa="KHOA\x0bCNTT",
+    )
+    text_de = "\n".join(p.text for p in Document(io.BytesIO(raw_de)).paragraphs)
+    assert "Dòng 1\nDòng 2" in text_de
+
+    raw_da = exam_export.xuat_dap_an_docx(
+        cac_cau,
+        tieu_de="Đề\x0bkiểm tra",
+        ma_mon_hoc="DSA",
+    )
+    text_da = "\n".join(p.text for p in Document(io.BytesIO(raw_da)).paragraphs)
+    assert "Ý 1\nÝ 2\nÝ 3" in text_da
+
+
+def test_xuat_docx_danh_so_tuan_tu_khi_tron_mcq_essay() -> None:
+    cac_cau_tron = [
+        {
+            "thu_tu": 1,
+            "loai_cau": "ESSAY",
+            "noi_dung": "Câu tự luận gốc số 1",
+            "dap_an_dung": "Hướng dẫn tự luận",
+            "diem": 5.0,
+        },
+        {
+            "thu_tu": 2,
+            "loai_cau": "MCQ",
+            "noi_dung": "Câu trắc nghiệm gốc số 2",
+            "lua_chon": {"A": "1", "B": "2", "C": "3", "D": "4"},
+            "dap_an_dung": "B",
+            "diem": 5.0,
+        },
+    ]
+    raw_de = exam_export.xuat_de_thi_docx(cac_cau_tron, tieu_de="Đề trộn", ma_mon_hoc="DSA")
+    text_de = "\n".join(p.text for p in Document(io.BytesIO(raw_de)).paragraphs)
+    assert "Câu 1 (5 điểm): Câu trắc nghiệm gốc số 2" in text_de
+    assert "Câu 2 (5 điểm): Câu tự luận gốc số 1" in text_de
+
+    raw_da = exam_export.xuat_dap_an_docx(cac_cau_tron, tieu_de="Đề trộn", ma_mon_hoc="DSA")
+    doc_da = Document(io.BytesIO(raw_da))
+    # Bảng 0: tiêu đề UNETI, Bảng 1: bảng đáp án MCQ
+    bang_mcq = doc_da.tables[1]
+    assert bang_mcq.rows[1].cells[0].text.strip() == "1"
+    assert bang_mcq.rows[1].cells[1].text.strip() == "B"
+    text_da = "\n".join(p.text for p in doc_da.paragraphs)
+    assert "Câu 2 (5 điểm): Hướng dẫn tự luận" in text_da
+
+
+def test_xuat_zip_ma_de_rong_va_trung_ten_entry() -> None:
+    cau_mau = [
+        {
+            "thu_tu": 1,
+            "loai_cau": "ESSAY",
+            "noi_dung": "Nội dung mẫu",
+            "dap_an_dung": "Đáp án mẫu",
+            "diem": 10.0,
+        }
+    ]
+    cac_ma = [
+        {"ma_de": "   ", "cac_cau": cau_mau},
+        {"ma_de": "101/A", "cac_cau": cau_mau},
+        {"ma_de": "101_A", "cac_cau": cau_mau},
+    ]
+    raw_zip = exam_export.xuat_bo_de_zip(cac_ma, tieu_de="Đề ZIP", ma_mon_hoc="DSA")
+    with zipfile.ZipFile(io.BytesIO(raw_zip)) as zf:
+        ten_file = zf.namelist()
+    assert len(ten_file) == 6
+    assert len(set(ten_file)) == 6
+    assert "DSA_De_101.docx" in ten_file
+
+
+# ---------- 8. Hồi quy Đợt 2: Lát cắt 6 (schemas.py, db.save_exam, routes_m3.py) ----------
+
+
+def test_schemas_luu_de_cam_dau_gach_cheo_va_gioi_han_thu_tu() -> None:
+    from pydantic import ValidationError
+
+    from api.schemas import ChiTietCauDePayload
+
+    for ma_sai in ("HK1/2026", ".", ".."):
+        with pytest.raises(ValidationError):
+            LuuDeThiRequest.model_validate(
+                {
+                    "ma_de_thi": ma_sai,
+                    "ma_mon_hoc": "DSA",
+                    "tieu_de": "Đề 1",
+                    "chi_tiet": [{"ma_cau_hoi": 1, "thu_tu": 1, "diem": 10.0}],
+                }
+            )
+
+    rong = LuuDeThiRequest.model_validate(
+        {
+            "ma_de_thi": "   ",
+            "ma_mon_hoc": "DSA",
+            "tieu_de": "Đề 1",
+            "chi_tiet": [{"ma_cau_hoi": 1, "thu_tu": 1, "diem": 10.0}],
+        }
+    )
+    assert rong.ma_de_thi is None
+
+    hop_le = LuuDeThiRequest.model_validate(
+        {
+            "ma_de_thi": "  DE-01.2026  ",
+            "ma_mon_hoc": "DSA",
+            "tieu_de": "Đề 1",
+            "chi_tiet": [{"ma_cau_hoi": 1, "thu_tu": 1, "diem": 10.0}],
+        }
+    )
+    assert hop_le.ma_de_thi == "DE-01.2026"
+
+    with pytest.raises(ValidationError):
+        ChiTietCauDePayload(ma_cau_hoi=1, thu_tu=201, diem=5.0)
+
+
+def test_db_save_exam_chan_trung_va_cau_khac_mon(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from collections.abc import Iterator
+    from contextlib import contextmanager
+
+    from core import db
+
+    calls: list[tuple[str, Any]] = []
+    fetchone_vals: list[Any] = []
+
+    class _FakeCursor:
+        def execute(self, sql: str, params: Any = None) -> None:
+            calls.append((sql, params))
+
+        def executemany(self, sql: str, params: Any = None) -> None:
+            calls.append((sql, params))
+
+        def fetchone(self) -> Any:
+            return fetchone_vals.pop(0) if fetchone_vals else None
+
+    @contextmanager
+    def _fake_ctx() -> Iterator[_FakeCursor]:
+        yield _FakeCursor()
+
+    monkeypatch.setattr(db, "_db_cursor", _fake_ctx)
+
+    with pytest.raises(ValueError, match="ma_cau_hoi"):
+        db.save_exam(
+            "DE_1",
+            "dsa",
+            "Đề 1",
+            60,
+            [
+                {"ma_cau_hoi": 5, "thu_tu": 1, "diem": 5.0},
+                {"ma_cau_hoi": 5, "thu_tu": 2, "diem": 5.0},
+            ],
+        )
+    assert calls == []
+
+    with pytest.raises(ValueError, match="thu_tu"):
+        db.save_exam(
+            "DE_1",
+            "dsa",
+            "Đề 1",
+            60,
+            [
+                {"ma_cau_hoi": 5, "thu_tu": 1, "diem": 5.0},
+                {"ma_cau_hoi": 6, "thu_tu": 1, "diem": 5.0},
+            ],
+        )
+    assert calls == []
+
+    fetchone_vals.extend([(1,), (1,)])
+    with pytest.raises(ValueError, match="DSA"):
+        db.save_exam(
+            "DE_1",
+            " dsa ",
+            "Đề 1",
+            60,
+            [
+                {"ma_cau_hoi": 5, "thu_tu": 1, "diem": 5.0},
+                {"ma_cau_hoi": 6, "thu_tu": 2, "diem": 5.0},
+            ],
+        )
+    assert len(calls) == 2
+    assert calls[0][1] == ("DSA",)
+    assert calls[1][1] == ([5, 6], "DSA")
+    assert all("INSERT INTO de_thi" not in sql for sql, _ in calls)
+
+
+def test_routes_m3_xuat_ma_de_chu_khac_nhau_va_bat_loi(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import psycopg2
+
+    mau_db: dict[str, Any] = {
+        "ma_de_thi": "DSA_20261216_01",
+        "ma_mon_hoc": "DSA",
+        "ten_mon_hoc": "CTDL & GT",
+        "tieu_de": "Đề giữa kỳ",
+        "thoi_gian_lam_bai": 60,
+        "tong_so_cau": 6,
+        "cac_cau": _tao_ung_vien(6),
+    }
+    monkeypatch.setattr(routes_m3.db, "get_exam_detail", lambda _: mau_db)
+
+    res_a1 = routes_m3.xuat_de_da_luu("DSA_20261216_01", loai="de", ma_de="A1")
+    res_a2 = routes_m3.xuat_de_da_luu("DSA_20261216_01", loai="de", ma_de="A2")
+    txt_a1 = "\n".join(p.text for p in Document(io.BytesIO(res_a1.body)).paragraphs)
+    txt_a2 = "\n".join(p.text for p in Document(io.BytesIO(res_a2.body)).paragraphs)
+    assert txt_a1 != txt_a2
+
+    class _FakeDiag:
+        def __init__(self, constraint_name: str | None) -> None:
+            self.constraint_name = constraint_name
+
+    class _FakeIntegrity(psycopg2.IntegrityError):
+        def __init__(self, code: str, constraint_name: str | None) -> None:
+            super().__init__("fake")
+            self._code = code
+            self._diag = _FakeDiag(constraint_name)
+
+        @property
+        def pgcode(self) -> str:
+            return self._code
+
+        @property
+        def diag(self) -> Any:
+            return self._diag
+
+    luu_req = LuuDeThiRequest.model_validate(
+        {
+            "ma_de_thi": "DSA_01",
+            "ma_mon_hoc": "DSA",
+            "tieu_de": "Đề 1",
+            "chi_tiet": [{"ma_cau_hoi": 1, "thu_tu": 1, "diem": 10.0}],
+        }
+    )
+
+    def _raise_de_thi_dup(*_a: Any) -> Any:
+        raise _FakeIntegrity("23505", "de_thi_pkey")
+
+    monkeypatch.setattr(routes_m3.db, "save_exam", _raise_de_thi_dup)
+    with pytest.raises(HTTPException) as exc_409:
+        routes_m3.luu_de_thi(luu_req)
+    assert exc_409.value.status_code == 409
+
+    def _raise_chi_tiet_dup(*_a: Any) -> Any:
+        raise _FakeIntegrity("23505", "chi_tiet_de_thi_pkey")
+
+    monkeypatch.setattr(routes_m3.db, "save_exam", _raise_chi_tiet_dup)
+    with pytest.raises(HTTPException) as exc_400_ct:
+        routes_m3.luu_de_thi(luu_req)
+    assert exc_400_ct.value.status_code == 400
+
+    def _raise_data_err(*_a: Any) -> Any:
+        raise psycopg2.DataError("integer out of range")
+
+    monkeypatch.setattr(routes_m3.db, "save_exam", _raise_data_err)
+    with pytest.raises(HTTPException) as exc_400_data:
+        routes_m3.luu_de_thi(luu_req)
+    assert exc_400_data.value.status_code == 400
+
+    # xuat_de_da_luu phải bắt ValueError -> 400 thay vì 500
+    monkeypatch.setattr(
+        routes_m3.exam_export,
+        "xuat_de_thi_docx",
+        lambda *_a, **_k: (_ for _ in ()).throw(ValueError("lỗi xuất")),
+    )
+    with pytest.raises(HTTPException) as exc_xuat_400:
+        routes_m3.xuat_de_da_luu("DSA_20261216_01", loai="de")
+    assert exc_xuat_400.value.status_code == 400
+
+    # _tao_ma_de_mac_dinh có hậu tố 4 hex, độ dài <= 30 và không đụng trong cùng 1 giây
+    ma1 = routes_m3._tao_ma_de_mac_dinh("DSA_LONG_SUBJECT")
+    ma2 = routes_m3._tao_ma_de_mac_dinh("DSA_LONG_SUBJECT")
+    assert len(ma1) <= 30 and len(ma2) <= 30
+    assert ma1 != ma2
+    assert len(ma1.rsplit("_", 1)[-1]) == 4

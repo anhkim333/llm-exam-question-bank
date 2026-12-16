@@ -179,12 +179,14 @@ class SinhDeRequest(BaseModel):
 
 class ChiTietCauDePayload(BaseModel):
     ma_cau_hoi: int = Field(..., ge=1)
-    thu_tu: int = Field(..., ge=1)
+    thu_tu: int = Field(..., ge=1, le=200)
     diem: float = Field(..., gt=0.0, le=100.0)
 
 
 class LuuDeThiRequest(BaseModel):
-    ma_de_thi: str | None = Field(default=None, max_length=30)
+    ma_de_thi: str | None = Field(
+        default=None, max_length=30, pattern=r"^[A-Za-z0-9][A-Za-z0-9_.-]*$"
+    )
     ma_mon_hoc: str = Field(..., min_length=1, max_length=20)
     tieu_de: str = Field(..., min_length=1, max_length=200)
     thoi_gian_lam_bai: int = Field(default=60, ge=1, le=300)
@@ -212,7 +214,8 @@ class XuatDeTruocRequest(BaseModel):
     thoi_gian_lam_bai: int = Field(default=60, ge=1, le=300)
     ma_de: str = Field(default="", max_length=20)
     ten_truong: str = Field(
-    default="TRƯỜNG ĐẠI HỌC KINH TẾ - KỸ THUẬT CÔNG NGHIỆP", max_length=150)
+        default="TRƯỜNG ĐẠI HỌC KINH TẾ - KỸ THUẬT CÔNG NGHIỆP", max_length=150
+    )
     ten_khoa: str = Field(default="KHOA CÔNG NGHỆ THÔNG TIN", max_length=150)
     cac_cau: list[dict[str, Any]] = Field(default_factory=list)
     cac_ma_de: list[dict[str, Any]] = Field(default_factory=list)

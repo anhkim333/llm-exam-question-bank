@@ -40,7 +40,17 @@ def _lay_truong_cau(cau: Any, khoa: str, mac_dinh: Any = "") -> Any:
     return mac_dinh
 
 
-def _an_toan_ten_file(chuoi: str) -> str:
+_MAU_XML_CAM = re.compile(r"[\x00-\x08\x0e-\x1f\x7f\ud800-\udfff\ufffe\uffff]")
+
+
+def _sach_xml(van_ban: Any) -> str:
+    """Loại ký tự điều khiển không hợp lệ XML 1.0 trước khi ghi vào python-docx."""
+    chuoi = "" if van_ban is None else str(van_ban)
+    chuoi = chuoi.replace("\x0b", "\n").replace("\x0c", "\n")
+    return _MAU_XML_CAM.sub("", chuoi)
+
+
+def an_toan_ten_file(chuoi: str) -> str:
     sach = re.sub(r"[^A-Za-z0-9_-]+", "_", chuoi.strip()).strip("_")
     return sach or "de_thi"
 
@@ -61,6 +71,19 @@ def _dat_font_run(
         rfonts.set(qn(thuoc_tinh), FONT_MAC_DINH)
 
 
+def _them_run(
+    doan: Any,
+    van_ban: Any,
+    *,
+    co_chu: int = 12,
+    dam: bool = False,
+    nghieng: bool = False,
+) -> Any:
+    run = doan.add_run(_sach_xml(van_ban))
+    _dat_font_run(run, co_chu=co_chu, dam=dam, nghieng=nghieng)
+    return run
+
+
 def _them_doan(
     doc: Any,
     van_ban: str = "",
@@ -77,14 +100,14 @@ def _them_doan(
     p.paragraph_format.space_before = Pt(khoang_truoc)
     p.paragraph_format.space_after = Pt(khoang_sau)
     if van_ban:
-        _dat_font_run(p.add_run(van_ban), co_chu=co_chu, dam=dam, nghieng=nghieng)
+        _them_run(p, van_ban, co_chu=co_chu, dam=dam, nghieng=nghieng)
     return p
 
 
 def _ghi_o_bang(o: Any, van_ban: str, *, co_chu: int = 11, dam: bool = False) -> None:
     p = o.paragraphs[0]
     p.alignment = WD_ALIGN_PARAGRAPH.CENTER
-    _dat_font_run(p.add_run(van_ban), co_chu=co_chu, dam=dam)
+    _them_run(p, van_ban, co_chu=co_chu, dam=dam)
 
 
 def _tao_tai_lieu_a4() -> Any:
@@ -132,34 +155,30 @@ def _ve_khung_tieu_de_uneti(
     p_trai = bang.rows[0].cells[0].paragraphs[0]
     p_trai.alignment = WD_ALIGN_PARAGRAPH.CENTER
     p_trai.paragraph_format.space_after = Pt(4.0)
-    _dat_font_run(p_trai.add_run(f"{BO_CHU_QUAN_MAC_DINH}\n"), co_chu=10)
-    _dat_font_run(p_trai.add_run(f"{ten_truong.upper()}\n"), co_chu=10, dam=True)
-    _dat_font_run(p_trai.add_run(f"{ten_khoa.upper()}\n"), co_chu=10, dam=True)
-    _dat_font_run(p_trai.add_run("──────────"), co_chu=10)
+    _them_run(p_trai, f"{BO_CHU_QUAN_MAC_DINH}\n", co_chu=10)
+    _them_run(p_trai, f"{ten_truong.upper()}\n", co_chu=10, dam=True)
+    _them_run(p_trai, f"{ten_khoa.upper()}\n", co_chu=10, dam=True)
+    _them_run(p_trai, "──────────", co_chu=10)
 
     p_phai = bang.rows[0].cells[1].paragraphs[0]
     p_phai.alignment = WD_ALIGN_PARAGRAPH.CENTER
     p_phai.paragraph_format.space_after = Pt(4.0)
     nhan_loai = "ĐÁP ÁN & HƯỚNG DẪN CHẤM" if la_dap_an else "ĐỀ THI KẾT THÚC HỌC PHẦN"
-    _dat_font_run(p_phai.add_run(f"{nhan_loai}\n"), co_chu=12, dam=True)
-    _dat_font_run(p_phai.add_run(f"{tieu_de}\n"), co_chu=11, dam=True)
+    _them_run(p_phai, f"{nhan_loai}\n", co_chu=12, dam=True)
+    _them_run(p_phai, f"{tieu_de}\n", co_chu=11, dam=True)
     if ma_de:
-        _dat_font_run(p_phai.add_run(f"Mã đề: {ma_de}"), co_chu=11, dam=True)
+        _them_run(p_phai, f"Mã đề: {ma_de}", co_chu=11, dam=True)
     else:
-        _dat_font_run(
-            p_phai.add_run("Hệ đào tạo: Đại học chính quy"), co_chu=10, nghieng=True
-        )
+        _them_run(p_phai, "Hệ đào tạo: Đại học chính quy", co_chu=10, nghieng=True)
 
     mon_hien_thi = f"{ten_mon_hoc} ({ma_mon_hoc})" if ten_mon_hoc else ma_mon_hoc
     p_meta = _them_doan(doc, "", khoang_truoc=6.0, khoang_sau=6.0)
-    _dat_font_run(p_meta.add_run("Học phần: "), co_chu=11, dam=True)
-    _dat_font_run(p_meta.add_run(f"{mon_hien_thi}     |     "), co_chu=11)
-    _dat_font_run(p_meta.add_run("Thời gian làm bài: "), co_chu=11, dam=True)
-    _dat_font_run(p_meta.add_run(f"{thoi_gian_lam_bai} phút"), co_chu=11)
+    _them_run(p_meta, "Học phần: ", co_chu=11, dam=True)
+    _them_run(p_meta, f"{mon_hien_thi}     |     ", co_chu=11)
+    _them_run(p_meta, "Thời gian làm bài: ", co_chu=11, dam=True)
+    _them_run(p_meta, f"{thoi_gian_lam_bai} phút", co_chu=11)
     if not la_dap_an:
-        _dat_font_run(
-            p_meta.add_run(" (Không sử dụng tài liệu)"), co_chu=11, nghieng=True
-        )
+        _them_run(p_meta, " (Không sử dụng tài liệu)", co_chu=11, nghieng=True)
 
 
 def _ve_khung_chu_ky_uneti(doc: Any) -> None:
@@ -170,13 +189,13 @@ def _ve_khung_chu_ky_uneti(doc: Any) -> None:
 
     p_trai = bang.rows[0].cells[0].paragraphs[0]
     p_trai.alignment = WD_ALIGN_PARAGRAPH.CENTER
-    _dat_font_run(p_trai.add_run("DUYỆT ĐỀ (KHOA / BỘ MÔN)\n"), co_chu=11, dam=True)
-    _dat_font_run(p_trai.add_run("(Ký và ghi rõ họ tên)"), co_chu=10, nghieng=True)
+    _them_run(p_trai, "DUYỆT ĐỀ (KHOA / BỘ MÔN)\n", co_chu=11, dam=True)
+    _them_run(p_trai, "(Ký và ghi rõ họ tên)", co_chu=10, nghieng=True)
 
     p_phai = bang.rows[0].cells[1].paragraphs[0]
     p_phai.alignment = WD_ALIGN_PARAGRAPH.CENTER
-    _dat_font_run(p_phai.add_run("GIẢNG VIÊN RA ĐỀ\n"), co_chu=11, dam=True)
-    _dat_font_run(p_phai.add_run("(Ký và ghi rõ họ tên)"), co_chu=10, nghieng=True)
+    _them_run(p_phai, "GIẢNG VIÊN RA ĐỀ\n", co_chu=11, dam=True)
+    _them_run(p_phai, "(Ký và ghi rõ họ tên)", co_chu=10, nghieng=True)
 
 
 def _tach_nhom_cau(cac_cau: Sequence[Any]) -> tuple[list[Any], list[Any]]:
@@ -206,14 +225,13 @@ def _dinh_dang_diem(diem: Any) -> str:
     return f" ({so:g} điểm)" if so > 0 else ""
 
 
-def _ghi_cau_hoi_vao_de(doc: Any, cau: Any, stt_mac_dinh: int) -> None:
-    stt = _lay(cau, "thu_tu", stt_mac_dinh) or stt_mac_dinh
+def _ghi_cau_hoi_vao_de(doc: Any, cau: Any, stt_hien_thi: int) -> None:
     diem_str = _dinh_dang_diem(_lay(cau, "diem", 0.0))
     noi_dung = str(_lay(cau, "noi_dung", "")).strip()
 
     p = _them_doan(doc, "", khoang_truoc=4.0, khoang_sau=2.0)
-    _dat_font_run(p.add_run(f"Câu {stt}{diem_str}: "), co_chu=12, dam=True)
-    _dat_font_run(p.add_run(noi_dung), co_chu=12)
+    _them_run(p, f"Câu {stt_hien_thi}{diem_str}: ", co_chu=12, dam=True)
+    _them_run(p, noi_dung, co_chu=12)
 
     if str(_lay_truong_cau(cau, "loai_cau", "ESSAY")).strip().upper() != "MCQ":
         return
@@ -237,13 +255,13 @@ def _ghi_cau_hoi_vao_de(doc: Any, cau: Any, stt_mac_dinh: int) -> None:
     for idx, (nhan, nd) in enumerate(cac_muc):
         if p_chung is not None:
             if idx > 0:
-                _dat_font_run(p_chung.add_run("      "), co_chu=12)
+                _them_run(p_chung, "      ", co_chu=12)
             doan = p_chung
         else:
             doan = _them_doan(doc, "", khoang_sau=1.5)
             doan.paragraph_format.left_indent = Cm(0.5)
-        _dat_font_run(doan.add_run(f"{nhan}. "), co_chu=12, dam=True)
-        _dat_font_run(doan.add_run(nd), co_chu=12)
+        _them_run(doan, f"{nhan}. ", co_chu=12, dam=True)
+        _them_run(doan, nd, co_chu=12)
 
 
 def _luu_bytes(doc: Any) -> bytes:
@@ -368,24 +386,22 @@ def xuat_dap_an_docx(
         for idx, cau in enumerate(mcq):
             hang = idx // so_cot_cap + 1
             cot = (idx % so_cot_cap) * 2
-            stt = _lay(cau, "thu_tu", idx + 1) or (idx + 1)
             da = str(_lay_truong_cau(cau, "dap_an_dung", "")).strip() or "-"
-            _ghi_o_bang(bang.rows[hang].cells[cot], str(stt))
+            _ghi_o_bang(bang.rows[hang].cells[cot], str(idx + 1))
             _ghi_o_bang(bang.rows[hang].cells[cot + 1], da, dam=True)
 
     if essay:
         tieu_muc = "II. HƯỚNG DẪN CHẤM TỰ LUẬN" if mcq else "I. HƯỚNG DẪN CHẤM TỰ LUẬN"
         _them_doan(doc, tieu_muc, co_chu=12, dam=True, khoang_truoc=10.0)
         for idx, cau in enumerate(essay, start=len(mcq) + 1):
-            stt = _lay(cau, "thu_tu", idx) or idx
             diem_str = _dinh_dang_diem(_lay(cau, "diem", 0.0))
             da = (
                 str(_lay_truong_cau(cau, "dap_an_dung", "")).strip()
                 or "(Chưa nhập hướng dẫn chấm)"
             )
             p = _them_doan(doc, "", khoang_truoc=3.0, khoang_sau=3.0)
-            _dat_font_run(p.add_run(f"Câu {stt}{diem_str}: "), co_chu=12, dam=True)
-            _dat_font_run(p.add_run(da), co_chu=12)
+            _them_run(p, f"Câu {idx}{diem_str}: ", co_chu=12, dam=True)
+            _them_run(p, da, co_chu=12)
 
     _ve_khung_chu_ky_uneti(doc)
     return _luu_bytes(doc)
@@ -406,7 +422,7 @@ def xuat_bo_de_zip(
         raise ValueError("Danh sách mã đề rỗng, không thể tạo gói ZIP.")
 
     bo_dem = io.BytesIO()
-    tien_to = _an_toan_ten_file(ma_mon_hoc or tieu_de)
+    tien_to = an_toan_ten_file(ma_mon_hoc or tieu_de)
     thong_tin_chung: dict[str, Any] = {
         "tieu_de": tieu_de,
         "ma_mon_hoc": ma_mon_hoc,
@@ -415,11 +431,20 @@ def xuat_bo_de_zip(
         "ten_truong": ten_truong,
         "ten_khoa": ten_khoa,
     }
+    ma_da_dung: set[str] = set()
     with zipfile.ZipFile(bo_dem, mode="w", compression=zipfile.ZIP_DEFLATED) as zf:
         for idx, bien_the in enumerate(cac_ma_de, start=1):
-            ma_de = str(_lay(bien_the, "ma_de", str(100 + idx))).strip()
+            ma_de = str(_lay(bien_the, "ma_de", "")).strip() or str(100 + idx)
             cac_cau = _lay(bien_the, "cac_cau", None) or _lay(bien_the, "cau_hoi", [])
-            ma_sach = _an_toan_ten_file(ma_de)
+            ma_goc = an_toan_ten_file(ma_de)
+            ma_sach = ma_goc
+            if ma_sach.lower() in ma_da_dung:
+                ma_sach = f"{ma_goc}_{idx}"
+                thu = 2
+                while ma_sach.lower() in ma_da_dung:
+                    ma_sach = f"{ma_goc}_{idx}_{thu}"
+                    thu += 1
+            ma_da_dung.add(ma_sach.lower())
             zf.writestr(
                 f"{tien_to}_De_{ma_sach}.docx",
                 xuat_de_thi_docx(cac_cau, ma_de=ma_de, **thong_tin_chung),

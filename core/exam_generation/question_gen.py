@@ -15,6 +15,8 @@ from core.exam_generation.models import (
     MaTranDeThi,
     PhuThuocSinhDe,
     kiem_tra_ma_tran,
+    trich_clo,
+    trich_loai_cau,
 )
 from core.exam_generation.solver import (
     giai_chon_cau,
@@ -32,15 +34,15 @@ from core.exam_generation.variants import (
 logger = logging.getLogger(__name__)
 
 __all__ = [
+    "NGUONG_TUONG_DONG_MAC_DINH",
+    "SO_BUOC_DUYET_TOI_DA",
+    "SO_DE_LOAI_TRU_MAC_DINH",
+    "TONG_DIEM_MAC_DINH",
     "CauHoiTrongDe",
     "KetQuaSinhDe",
     "MaDeThi",
     "MaTranDeThi",
-    "NGUONG_TUONG_DONG_MAC_DINH",
     "PhuThuocSinhDe",
-    "SO_BUOC_DUYET_TOI_DA",
-    "SO_DE_LOAI_TRU_MAC_DINH",
-    "TONG_DIEM_MAC_DINH",
     "co_the_dao_lua_chon",
     "kiem_tra_kha_thi",
     "kiem_tra_ma_tran",
@@ -84,6 +86,27 @@ def _ket_qua_that_bai(
     )
 
 
+def _loc_ung_vien_tinh(
+    ung_vien: list[dict[str, Any]],
+    ma_tran: MaTranDeThi,
+) -> list[dict[str, Any]]:
+    """Loại sớm ứng viên bị cấm tĩnh bởi Bloom, Loại câu hoặc trần hi == 0 của Chương/CLO."""
+    ket_qua: list[dict[str, Any]] = []
+    for u in ung_vien:
+        if ma_tran.phan_bo_bloom and int(u["ma_muc_do"]) not in ma_tran.phan_bo_bloom:
+            continue
+        if ma_tran.so_cau_loai and trich_loai_cau(u) not in ma_tran.so_cau_loai:
+            continue
+        ma_ch = int(u["ma_chuong"])
+        if ma_ch in ma_tran.rang_buoc_chuong and ma_tran.rang_buoc_chuong[ma_ch][1] == 0:
+            continue
+        clo = trich_clo(u)
+        if clo in ma_tran.rang_buoc_clo and ma_tran.rang_buoc_clo[clo][1] == 0:
+            continue
+        ket_qua.append(u)
+    return ket_qua
+
+
 def sinh_de_tu_dong(
     ma_tran_tho: MaTranDeThi,
     *,
@@ -98,11 +121,12 @@ def sinh_de_tu_dong(
     )
     pt = phu_thuoc or tao_phu_thuoc_that()
 
-    ung_vien = pt.lay_ung_vien(
+    ung_vien_tho = pt.lay_ung_vien(
         ma_tran.ma_mon_hoc,
         loai_cau=ma_tran.loai_cau,
         exclude_last_n_exams=ma_tran.loai_tru_n_de_gan_nhat,
     )
+    ung_vien = _loc_ung_vien_tinh(ung_vien_tho, ma_tran)
 
     loi_kha_thi = kiem_tra_kha_thi(ung_vien, ma_tran)
     if loi_kha_thi:
@@ -130,9 +154,11 @@ def sinh_de_tu_dong(
             so_ung_vien=len(ung_vien),
             so_cap_xung_dot=len(cac_cap_xung_dot),
             loi_kha_thi=[
-                "Không tìm được tổ hợp câu hỏi thỏa đồng thời ma trận và ràng buộc tránh trùng ý "
-                f"(có {len(cac_cap_xung_dot)} cặp vượt ngưỡng {ma_tran.nguong_tuong_dong_toi_da:.2f}). "
-                "Hãy thử nới ngưỡng tương đồng, giảm số đề loại trừ hoặc nới khoảng Chương/CLO."
+                (
+                    "Không tìm được tổ hợp câu hỏi thỏa đồng thời ma trận và ràng buộc tránh trùng ý "
+                    f"(có {len(cac_cap_xung_dot)} cặp vượt ngưỡng {ma_tran.nguong_tuong_dong_toi_da:.2f}). "
+                    "Hãy thử nới ngưỡng tương đồng, giảm số đề loại trừ hoặc nới khoảng Chương/CLO."
+                )
             ],
         )
 

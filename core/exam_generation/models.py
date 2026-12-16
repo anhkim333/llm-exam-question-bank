@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import math
 from collections.abc import Callable, Mapping
 from dataclasses import asdict, dataclass, field
 from typing import Any, TypeVar
@@ -10,6 +11,7 @@ NGUONG_TUONG_DONG_MAC_DINH = 0.70
 SO_DE_LOAI_TRU_MAC_DINH = 0
 TONG_DIEM_MAC_DINH = 10.0
 SO_BUOC_DUYET_TOI_DA = 50_000
+THOI_GIAN_GIAI_TOI_DA_GIAY = 5.0
 
 TEN_BLOOM_MAC_DINH: dict[int, str] = {
     1: "Nhận biết",
@@ -132,6 +134,10 @@ def _chuan_hoa_khoang(
             raise ValueError(
                 f"Khoảng số câu {nhan_loai} {khoa} không hợp lệ: [{lo}, {hi}]."
             )
+        if khoa in ket_qua:
+            raise ValueError(
+                f"Trùng khóa ràng buộc {nhan_loai} sau chuẩn hóa: {khoa}."
+            )
         ket_qua[khoa] = (lo, hi)
     if sum(lo for lo, _ in ket_qua.values()) > tong_so_cau:
         raise ValueError(
@@ -160,8 +166,18 @@ def kiem_tra_ma_tran(ma_tran: MaTranDeThi) -> MaTranDeThi:
         raise ValueError("loai_tru_n_de_gan_nhat không được âm.")
     if not (1 <= int(ma_tran.so_ma_de) <= 20):
         raise ValueError("so_ma_de phải nằm trong khoảng 1..20.")
-    if float(ma_tran.tong_diem) <= 0:
+    tong_diem = float(ma_tran.tong_diem)
+    if not math.isfinite(tong_diem) or tong_diem <= 0:
         raise ValueError("tong_diem phải lớn hơn 0.")
+    tong_phan_tram = round(tong_diem * 100)
+    if abs(tong_diem * 100 - tong_phan_tram) > 1e-6:
+        raise ValueError("tong_diem chỉ hỗ trợ tối đa 2 chữ số thập phân.")
+    if tong_phan_tram < tong_so_cau:
+        raise ValueError(
+            f"tong_diem ({tong_diem:g}) quá nhỏ cho {tong_so_cau} câu "
+            "(mỗi câu cần tối thiểu 0.01 điểm)."
+        )
+    tong_diem = round(tong_phan_tram / 100.0, 2)
 
     bloom_sach: dict[int, int] = {}
     for muc_tho, sl_tho in (ma_tran.phan_bo_bloom or {}).items():
@@ -172,7 +188,7 @@ def kiem_tra_ma_tran(ma_tran: MaTranDeThi) -> MaTranDeThi:
             raise ValueError(f"Số câu mức Bloom {muc} không được âm.")
         if sl > 0:
             bloom_sach[muc] = sl
-    if bloom_sach and sum(bloom_sach.values()) != tong_so_cau:
+    if ma_tran.phan_bo_bloom and sum(bloom_sach.values()) != tong_so_cau:
         raise ValueError(
             f"Tổng số câu theo Bloom ({sum(bloom_sach.values())}) "
             f"phải bằng tổng số câu ({tong_so_cau})."
@@ -210,7 +226,7 @@ def kiem_tra_ma_tran(ma_tran: MaTranDeThi) -> MaTranDeThi:
             raise ValueError(f"Số câu loại {loai_chuan} không được âm.")
         if sl > 0:
             so_loai_sach[loai_chuan] = sl
-    if so_loai_sach:
+    if ma_tran.so_cau_loai:
         if sum(so_loai_sach.values()) != tong_so_cau:
             raise ValueError(
                 f"Tổng số câu theo loại ({sum(so_loai_sach.values())}) "
@@ -218,6 +234,8 @@ def kiem_tra_ma_tran(ma_tran: MaTranDeThi) -> MaTranDeThi:
             )
         if loai_loc and any(k != loai_loc for k in so_loai_sach):
             raise ValueError("loai_cau và so_cau_loai đang mâu thuẫn nhau.")
+        if loai_loc is None and len(so_loai_sach) == 1:
+            loai_loc = next(iter(so_loai_sach))
 
     return MaTranDeThi(
         ma_mon_hoc=ma_mon,
@@ -232,6 +250,6 @@ def kiem_tra_ma_tran(ma_tran: MaTranDeThi) -> MaTranDeThi:
         loai_tru_n_de_gan_nhat=int(ma_tran.loai_tru_n_de_gan_nhat),
         nguong_tuong_dong_toi_da=float(ma_tran.nguong_tuong_dong_toi_da),
         so_ma_de=int(ma_tran.so_ma_de),
-        tong_diem=float(ma_tran.tong_diem),
+        tong_diem=tong_diem,
         seed=ma_tran.seed,
     )
