@@ -21,7 +21,7 @@ Hệ thống quản lý ngân hàng câu hỏi thi thông minh: phát hiện câ
 ### 1. Lấy mã nguồn
 
 ```bash
-git clone [https://github.com/anhkim333/llm-exam-question-bank.git](https://github.com/anhkim333/llm-exam-question-bank.git)
+git clone https://github.com/anhkim333/llm-exam-question-bank.git
 cd llm-exam-question-bank
 ```
 
