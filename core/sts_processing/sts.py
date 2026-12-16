@@ -1,8 +1,9 @@
 from __future__ import annotations
 
 import logging
+from collections.abc import Callable
 from dataclasses import asdict, dataclass, field
-from typing import Any, Callable
+from typing import Any
 
 from core.clean import clean_question
 from core.sts_processing.sts_rules import canh_bao_dap_an_mcq, kiem_tra_bay

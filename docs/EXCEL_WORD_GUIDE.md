@@ -78,16 +78,16 @@ A. Queue    *B. Stack    C. Tree    D. Graph
 
 | Thành phần | Quy tắc nhận diện |
 | --- | --- |
-| Đầu câu | `Câu`, `Câu hỏi`, `Bài`, `Question` hoặc `Q` + số + một trong các dấu `:` `.` `)` `-` `–` `—` |
+| Đầu câu | `Câu`, `Câu hỏi`, `Bài`, `Question` hoặc `Q` + số (tùy chọn `(X điểm)`) + một trong các dấu `:` `.` `)` `-` `–` `—` |
 | Thẻ metadata | `[Chương: 3]`, `[Bloom: 1]`, `[CLO: CLO1]`, `[Loại: MCQ]` |
-| Phương án | `A.` đến `D.` (hoặc `A)`); mỗi dòng 1 phương án hoặc cách nhau bằng `Tab` / từ 2 dấu cách trở lên |
-| Đáp án | Dòng `Đáp án:`, `Answer:`, `Key:` hoặc đặt dấu `*` sát chữ cái đúng (`*B.`, `B*.`) |
+| Phương án | Chữ in hoa `A.` đến `D.` (hoặc `A)`); mỗi dòng 1 phương án hoặc cách nhau bằng `Tab` / từ 2 dấu cách trở lên |
+| Đáp án | Dòng `Đáp án:`, `Answer:`, `Key:` (hỗ trợ nhiều dòng kế tiếp cho đáp án tự luận) hoặc đặt dấu `*` sát chữ cái đúng (`*B.`, `B*.`) |
 
 Lưu ý quan trọng khi soạn Word:
 
 * **Gõ tay** `Câu 1:` và `A. B. C. D.` — không dùng tính năng đánh số tự động (Numbering/List) của Word vì văn bản thuần sẽ không chứa nhãn câu.
-* Đáp án tự luận cần viết gọn trong **một đoạn** (các đoạn xuống dòng phía sau dòng `Đáp án:` sẽ bị ghép vào phần nội dung câu hỏi).
-* Khi đặt nhiều phương án trên cùng một dòng, viết in hoa `A B C D`.
+* Phương án trắc nghiệm bắt buộc viết **in hoa** `A B C D` (các ý con chữ thường `a)`, `b)` trong câu tự luận sẽ được giữ nguyên trong nội dung đề).
+* Các dòng sau `Đáp án:` được nối vào phần đáp án cho đến câu hỏi kế tiếp; file `.docx` đề thi do hệ thống xuất ra (dạng `Câu 1 (2.5 điểm): ...`) có thể import ngược lại trực tiếp.
 
 ### 3.2. Dạng bảng (Table)
 

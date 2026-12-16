@@ -15,8 +15,21 @@ from core.clean import (
     clean_question,
     o_thanh_chuoi,
 )
-from core.db import find_by_hash, find_or_create_chapter, insert_question
+from core.db import (
+    find_by_hash,
+    find_or_create_chapter,
+    insert_question,
+    subject_exists,
+)
 from core.embed import MODEL_NAME, embed_many, embed_one
+
+
+def _lay_hoac_mac_dinh(gia_tri: Any, mac_dinh: Any) -> Any:
+    if gia_tri is None:
+        return mac_dinh
+    if isinstance(gia_tri, str) and not gia_tri.strip():
+        return mac_dinh
+    return gia_tri
 
 
 def chuan_hoa_du_lieu_cau_hoi(
@@ -31,9 +44,9 @@ def chuan_hoa_du_lieu_cau_hoi(
     if not noi_dung_tho:
         raise ValueError("Nội dung câu hỏi không được để trống.")
 
-    ma_muc_do = chuan_hoa_bloom(du_lieu.get("bloom") or bloom_mac_dinh)
+    ma_muc_do = chuan_hoa_bloom(_lay_hoac_mac_dinh(du_lieu.get("bloom"), bloom_mac_dinh))
 
-    chuong_sach = chuan_hoa_chuong(du_lieu.get("chuong") or chuong_mac_dinh)
+    chuong_sach = chuan_hoa_chuong(_lay_hoac_mac_dinh(du_lieu.get("chuong"), chuong_mac_dinh))
     if not chuong_sach:
         raise ValueError("Thiếu thông tin chương / chủ đề.")
 
@@ -54,7 +67,7 @@ def chuan_hoa_du_lieu_cau_hoi(
     da_sach = clean_question(noi_dung_tho, noi_dung_da_mcq)
     dap_an_json: dict[str, Any] = {
         "loai_cau": loai_cau,
-        "clo": chuan_hoa_clo(du_lieu.get("clo") or clo_mac_dinh),
+        "clo": chuan_hoa_clo(_lay_hoac_mac_dinh(du_lieu.get("clo"), clo_mac_dinh)),
         "muc_do_van_dung": o_thanh_chuoi(du_lieu.get("muc_do_van_dung")),
         "dap_an_dung": dap_an_dung,
     }
@@ -119,6 +132,12 @@ def luu_nhieu_cau(
     clo_mac_dinh: str = "",
 ) -> dict[str, Any]:
     """Lưu hàng loạt câu từ Nguồn 2 (Upload .xlsx / .docx), có cache chương và embed theo lô."""
+    ma_mon = str(ma_mon_hoc or "").strip().upper()
+    if not ma_mon or not subject_exists(ma_mon):
+        raise ValueError(
+            f"Học phần '{ma_mon or ma_mon_hoc}' chưa tồn tại trong cơ sở dữ liệu. Hãy tạo học phần trước."
+        )
+
     thong_ke: dict[str, Any] = {"tong": len(danh_sach), "da_luu": 0, "trung_hash": 0, "loi": []}
     hop_le: list[tuple[str, dict[str, Any]]] = []
     da_thay: set[str] = set()
@@ -136,7 +155,7 @@ def luu_nhieu_cau(
             thong_ke["loi"].append(f"{nhan}: {err}")
             continue
 
-        if bg["ma_bam"] in da_thay or find_by_hash(bg["ma_bam"], ma_mon_hoc) is not None:
+        if bg["ma_bam"] in da_thay or find_by_hash(bg["ma_bam"], ma_mon) is not None:
             thong_ke["trung_hash"] += 1
             continue
         da_thay.add(bg["ma_bam"])
@@ -145,30 +164,25 @@ def luu_nhieu_cau(
     if not hop_le:
         return thong_ke
 
+    vectors = embed_many([bg["noi_dung"] for _, bg in hop_le])
     cache_chuong: dict[str, int] = {}
-    san_sang: list[tuple[str, dict[str, Any], int]] = []
-    for nhan, bg in hop_le:
+    for (nhan, bg), vec in zip(hop_le, vectors):
         khoa = bg["chuong"].casefold()
         if khoa not in cache_chuong:
             try:
-                cache_chuong[khoa] = find_or_create_chapter(ma_mon_hoc, bg["chuong"])
+                cache_chuong[khoa] = find_or_create_chapter(ma_mon, bg["chuong"])
             except ValueError as err:
                 thong_ke["loi"].append(f"{nhan}: {err}")
                 continue
-        san_sang.append((nhan, bg, cache_chuong[khoa]))
-
-    if not san_sang:
-        return thong_ke
-
-    vectors = embed_many([bg["noi_dung"] for _, bg, _ in san_sang])
-    for (nhan, bg, ma_chuong), vec in zip(san_sang, vectors):
         try:
-            kq = _chen_ban_ghi(bg, ma_chuong, vec, ma_mon_hoc)
+            kq = _chen_ban_ghi(bg, cache_chuong[khoa], vec, ma_mon)
             if kq["trang_thai"] == "DA_LUU":
                 thong_ke["da_luu"] += 1
             else:
                 thong_ke["trung_hash"] += 1
-        except Exception as err:
+        except psycopg2.OperationalError:
+            raise
+        except (ValueError, psycopg2.Error) as err:
             thong_ke["loi"].append(f"{nhan}: {err}")
 
     return thong_ke

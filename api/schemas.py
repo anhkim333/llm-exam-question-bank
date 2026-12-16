@@ -54,6 +54,14 @@ class CauHoiPayload(BaseModel):
             raise ValueError("Không được để trống hoặc chỉ chứa khoảng trắng.")
         return sach
 
+    @field_validator("loai_cau")
+    @classmethod
+    def kiem_tra_loai_cau_payload(cls, v: str) -> str:
+        sach = v.strip().upper()
+        if sach not in ("MCQ", "ESSAY"):
+            raise ValueError("loai_cau chỉ chấp nhận 'MCQ' hoặc 'ESSAY'.")
+        return sach
+
 
 class KiemTraTrungRequest(BaseModel):
     ma_mon_hoc: str = Field(default="DSA", min_length=1, max_length=20)
@@ -78,6 +86,14 @@ class LuuDanhSachRequest(BaseModel):
     bloom_mac_dinh: str | int | None = None
     clo_mac_dinh: str = ""
     danh_sach: list[dict[str, Any]]
+
+    @field_validator("ma_mon_hoc")
+    @classmethod
+    def khong_rong_luu_ds(cls, v: str) -> str:
+        sach = v.strip()
+        if not sach:
+            raise ValueError("Mã học phần không được để trống hoặc chỉ chứa khoảng trắng.")
+        return sach
 
 
 class TimKiemRequest(BaseModel):
