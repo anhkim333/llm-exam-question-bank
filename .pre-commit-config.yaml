@@ -12,13 +12,13 @@ repos:
         args:
           - --ignore-missing-imports
           - --explicit-package-bases
-        exclude: ^(scripts/|tests/)
+        exclude: ^tests/
 
   - repo: local
     hooks:
       - id: pytest-offline
         name: pytest-offline
-        entry: python -m pytest tests/ -q
+        entry: .venv/Scripts/python.exe -m pytest tests/ -q
         language: system
         pass_filenames: false
         always_run: true
