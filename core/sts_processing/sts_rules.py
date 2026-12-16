@@ -55,7 +55,8 @@ _MAU_DOI_LAP: tuple[
     for ten, cac_phuong_an in NHOM_DOI_LAP
 )
 
-MAU_SO = re.compile(r"(?<![\w.])\d+(?:\.\d+)?(?!\w)")
+_MAU_NGHI_VAN_CUOI = re.compile(r"(?<=\S)\s+(?:(?:hay|phải)\s+)?không\s*[?.!]*$")
+MAU_SO = re.compile(r"(?<![\w.)])-\d+(?:\.\d+)?(?!\w)|(?<![\w.])\d+(?:\.\d+)?(?!\w)")
 
 
 def _chuan_hoa(van_ban: str) -> str:
@@ -63,7 +64,7 @@ def _chuan_hoa(van_ban: str) -> str:
 
 
 def _tim_phu_dinh(van_ban_chuan: str) -> list[str]:
-    text = van_ban_chuan
+    text = _MAU_NGHI_VAN_CUOI.sub(" ", van_ban_chuan)
     for mau_loai_tru in _MAU_LOAI_TRU:
         text = mau_loai_tru.sub(" ", text)
 
@@ -87,10 +88,15 @@ def _phuong_an_xuat_hien(
 
 
 def _chuan_hoa_so(chuoi_so: str) -> str:
-    phan_nguyen, _, phan_le = chuoi_so.partition(".")
+    am = chuoi_so.startswith("-")
+    khong_dau = chuoi_so[1:] if am else chuoi_so
+    phan_nguyen, _, phan_le = khong_dau.partition(".")
     phan_nguyen = phan_nguyen.lstrip("0") or "0"
     phan_le = phan_le.rstrip("0")
-    return f"{phan_nguyen}.{phan_le}" if phan_le else phan_nguyen
+    ket_qua = f"{phan_nguyen}.{phan_le}" if phan_le else phan_nguyen
+    if am and ket_qua != "0":
+        return f"-{ket_qua}"
+    return ket_qua
 
 
 def _trich_so(van_ban: str) -> set[str]:
@@ -122,7 +128,7 @@ def _canh_bao_doi_lap(a_chuan: str, b_chuan: str) -> list[str]:
 
 def _canh_bao_so_lieu(cau_a: str, cau_b: str) -> list[str]:
     so_a, so_b = _trich_so(cau_a), _trich_so(cau_b)
-    if not so_a or not so_b or so_a == so_b:
+    if so_a == so_b:
         return []
     chi_a = ", ".join(sorted(so_a - so_b, key=float)) or "-"
     chi_b = ", ".join(sorted(so_b - so_a, key=float)) or "-"
@@ -144,17 +150,25 @@ def kiem_tra_bay(cau_a: str, cau_b: str) -> list[str]:
 
 
 def _chuan_hoa_dap_an_ngan(van_ban: str) -> str:
-    return re.sub(r"[^\w]+", "", _chuan_hoa(van_ban))
+    return re.sub(r"[^\w+\-*/<>^=!]+", "", _chuan_hoa(van_ban))
 
 
 def canh_bao_dap_an_mcq(dap_an_moi: str, dap_an_kho: str) -> list[str]:
     """Cảnh báo khi hai câu MCQ có nội dung đáp án đúng khác hẳn nhau."""
+    a_chuan, b_chuan = _chuan_hoa(dap_an_moi), _chuan_hoa(dap_an_kho)
+    if not a_chuan or not b_chuan or a_chuan == b_chuan:
+        return []
     a, b = _chuan_hoa_dap_an_ngan(dap_an_moi), _chuan_hoa_dap_an_ngan(dap_an_kho)
-    if not a or not b or a == b:
-        return []
-    ngan, dai = (a, b) if len(a) <= len(b) else (b, a)
-    if len(ngan) >= 4 and ngan in dai:
-        return []
+    if a and b:
+        if a == b:
+            return []
+        co_lech_nghiem_trong = bool(
+            _canh_bao_phu_dinh(a_chuan, b_chuan)
+            or _canh_bao_so_lieu(dap_an_moi, dap_an_kho)
+        )
+        ngan, dai = (a, b) if len(a) <= len(b) else (b, a)
+        if not co_lech_nghiem_trong and len(ngan) >= 4 and ngan in dai:
+            return []
     return [
         f"Khác đáp án đúng MCQ: mới «{dap_an_moi.strip()}» vs kho «{dap_an_kho.strip()}»"
     ]

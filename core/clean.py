@@ -24,8 +24,9 @@ _BANG_DAU_OA: dict[str, str] = {"à": "òa", "á": "óa", "ả": "ỏa", "ã": "
 _BANG_DAU_OE: dict[str, str] = {"è": "òe", "é": "óe", "ẻ": "ỏe", "ẽ": "õe", "ẹ": "ọe"}
 _BANG_DAU_UY: dict[str, str] = {"ỳ": "ùy", "ý": "úy", "ỷ": "ủy", "ỹ": "ũy", "ỵ": "ụy"}
 
+_MAU_KY_TU_VO_HINH = re.compile(r"[\u200b-\u200d\ufeff]")
 _MAU_TIEN_TO_CHU = re.compile(
-    r"^(câu\s*hỏi|cau\s*hoi|câu|cau|bài|bai)\s*\d+\s*(:|\.(?!\d)|\))\s*",
+    r"^(?:câu\s*hỏi|cau\s*hoi|câu|cau|bài|bai|question|q)\s*\d+\s*(?::|\.(?!\d)|\)|[-–—])\s*",
     re.IGNORECASE,
 )
 _MAU_TIEN_TO_SO = re.compile(r"^\d+\s*[.)]\s+")
@@ -54,19 +55,20 @@ def _gom_vi_tri_dau(chuoi_thuong: str) -> str:
     return _MAU_DAU_MOI.sub(_thay, chuoi_thuong)
 
 
-def _chuan_hoa_chuoi_bam(van_ban: str) -> str:
-    """Chuẩn hóa chuỗi (NFC, dấu Word, chữ thường, vị trí dấu) trước khi băm SHA-256."""
-    s = unicodedata.normalize("NFC", van_ban)
+def _chuan_hoa_chuoi_bam(van_ban: str, *, bo_dau_cau_cuoi: bool = True) -> str:
+    """Chuẩn hóa chuỗi (NFC, dấu Word, ký tự vô hình, chữ thường, vị trí dấu) trước khi băm SHA-256."""
+    s = _MAU_KY_TU_VO_HINH.sub("", unicodedata.normalize("NFC", van_ban))
     for ky_tu_cu, ky_tu_moi in KY_TU_WORD.items():
         s = s.replace(ky_tu_cu, ky_tu_moi)
     s = " ".join(s.split())
-    return _gom_vi_tri_dau(s.casefold().strip(".?!,:; "))
+    chuoi = _gom_vi_tri_dau(s.casefold())
+    return chuoi.strip(".?!,:; ") if bo_dau_cau_cuoi else chuoi.strip()
 
 
 def tao_ma_bam(noi_dung_sach: str, dap_an_dung_mcq: str = "") -> str:
     """Tạo mã băm SHA-256; nếu là MCQ có đáp án đúng thì ghép thêm để tách câu cùng thân."""
-    chuoi_bam = _chuan_hoa_chuoi_bam(noi_dung_sach)
-    da_sach = _chuan_hoa_chuoi_bam(dap_an_dung_mcq)
+    chuoi_bam = _chuan_hoa_chuoi_bam(noi_dung_sach, bo_dau_cau_cuoi=True)
+    da_sach = _chuan_hoa_chuoi_bam(dap_an_dung_mcq, bo_dau_cau_cuoi=False)
     if da_sach:
         chuoi_bam = f"{chuoi_bam}||mcq:{da_sach}"
     return hashlib.sha256(chuoi_bam.encode("utf-8")).hexdigest()
@@ -75,11 +77,11 @@ def tao_ma_bam(noi_dung_sach: str, dap_an_dung_mcq: str = "") -> str:
 def clean_question(noi_dung_tho: str, dap_an_dung_mcq: str = "") -> dict[str, str]:
     """Làm sạch văn bản câu hỏi (giữ dấu tiếng Việt NFC) và tạo mã băm SHA-256."""
     if not isinstance(noi_dung_tho, str):
-        raise ValueError(
+        raise ValueError(  # noqa: TRY004
             "Câu hỏi phải là chuỗi (str), nhưng nhận được: " + type(noi_dung_tho).__name__
         )
 
-    van_ban = unicodedata.normalize("NFC", noi_dung_tho)
+    van_ban = _MAU_KY_TU_VO_HINH.sub("", unicodedata.normalize("NFC", noi_dung_tho))
     for ky_tu_cu, ky_tu_moi in KY_TU_WORD.items():
         van_ban = van_ban.replace(ky_tu_cu, ky_tu_moi)
     van_ban = " ".join(van_ban.split())
@@ -108,7 +110,7 @@ def o_thanh_chuoi(gia_tri: Any) -> str:
         return str(gia_tri)
     if isinstance(gia_tri, float) and gia_tri.is_integer():
         return str(int(gia_tri))
-    chuoi = str(gia_tri).strip()
+    chuoi = _MAU_KY_TU_VO_HINH.sub("", str(gia_tri)).strip()
     if re.fullmatch(r"\d+\.0+", chuoi):
         return chuoi.split(".", 1)[0]
     return chuoi
@@ -167,13 +169,13 @@ def chuan_hoa_bloom(gia_tri: Any) -> int:
 
 
 def chuan_hoa_clo(gia_tri: Any) -> str:
-    """Chuẩn hóa chuẩn đầu ra ('clo 2', 'CĐR 2 - ...', 'LO2') về 'CLO2'."""
+    """Chuẩn hóa chuẩn đầu ra ('clo 2', 'CLO01', 'CĐR 2 - ...', 'LO2') về 'CLO2'."""
     chuoi = o_thanh_chuoi(gia_tri)
     if not chuoi:
         return ""
     if khop := _MAU_CLO.search(bo_dau_thuong(chuoi)):
-        return f"CLO{khop.group(1)}"
-    return chuoi
+        return f"CLO{int(khop.group(1))}"
+    return chuoi.upper()
 
 
 def chuan_hoa_dap_an_mcq(gia_tri: Any, lua_chon: dict[str, str] | None = None) -> str:

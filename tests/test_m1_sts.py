@@ -196,7 +196,7 @@ def test_reader_doc_excel_va_word_phan_biet_mcq_essay() -> None:
 def test_mcq_cung_than_khac_dap_an_khac_hash_va_qua_duoc_sts() -> None:
     m1 = clean_question("Phát biểu nào sau đây đúng về cây AVL?", "Cân bằng độ cao")
     m2 = clean_question("Phát biểu nào sau đây đúng về cây AVL?", "Độ phức tạp tìm kiếm O(log n)")
-    m3 = clean_question("Câu 5: Phát biểu nào sau đây đúng về cây AVL?", "  cân bằng độ cao. ")
+    m3 = clean_question("Câu 5: Phát biểu nào sau đây đúng về cây AVL?", "  cân bằng độ cao  ")
     assert m1["content_hash"] != m2["content_hash"]
     assert m1["content_hash"] == m3["content_hash"]
 
@@ -234,3 +234,218 @@ def test_mcq_cung_than_khac_dap_an_khac_hash_va_qua_duoc_sts() -> None:
     assert kq.trung_hash is False
     assert kq.ket_luan == sts.NGHI_TRUNG
     assert kq.thuat_toan == sts.THUAT_TOAN_COSINE_RULE
+
+
+def test_clean_tien_to_ky_tu_vo_hinh_mcq_va_clo() -> None:
+    goc = clean_question("Stack là gì?")
+    for mau in (
+        "Question 1: Stack là gì?",
+        "Q 2 - Stack là gì?",
+        "Q3 – Stack là gì?",
+        "Câu 4 — Stack là gì?",
+        "\ufeffStack\u200b là\u200c gì\u200d?",
+    ):
+        kq = clean_question(mau)
+        assert kq["clean_text"] == "Stack là gì?"
+        assert kq["content_hash"] == goc["content_hash"]
+
+    da_cham_phay = clean_question("Dấu kết thúc lệnh trong C là gì?", ";")
+    da_hai_cham = clean_question("Dấu kết thúc lệnh trong C là gì?", ":")
+    da_rong = clean_question("Dấu kết thúc lệnh trong C là gì?", "")
+    da_khoang_trang = clean_question("Dấu kết thúc lệnh trong C là gì?", "  ;  ")
+    assert da_cham_phay["content_hash"] != da_hai_cham["content_hash"]
+    assert da_cham_phay["content_hash"] != da_rong["content_hash"]
+    assert da_cham_phay["content_hash"] == da_khoang_trang["content_hash"]
+
+    assert chuan_hoa_clo("CLO01") == "CLO1"
+    assert chuan_hoa_clo("clo 002") == "CLO2"
+    assert chuan_hoa_clo("CĐR 03 - Phân tích") == "CLO3"
+    assert chuan_hoa_clo("g1") == "G1"
+
+
+def test_reader_word_y_con_thuong_dap_an_nhieu_dong_va_import_nguoc_de_xuat() -> None:
+    from core.exam_generation import exam_export
+
+    doc = Document()
+    for dong in (
+        "Câu 1: Cho mảng A gồm n phần tử:",
+        "a) Trình bày thuật toán QuickSort.",
+        "b) Đánh giá độ phức tạp trong trường hợp xấu nhất.",
+        "Đáp án: Chọn chốt pivot và phân hoạch mảng.",
+        "Trường hợp xấu nhất xảy ra khi mảng đã có thứ tự, độ phức tạp O(n^2).",
+        "Không gian phụ trung bình O(log n).",
+    ):
+        doc.add_paragraph(dong)
+    buf = io.BytesIO()
+    doc.save(buf)
+    ds, loi = reader.doc_word_upload(buf.getvalue())
+    assert not loi and len(ds) == 1
+    cau = ds[0]
+    assert cau["loai_cau"] == "ESSAY"
+    assert cau["lua_chon"] == {"A": "", "B": "", "C": "", "D": ""}
+    assert "a) Trình bày thuật toán QuickSort." in cau["noi_dung"]
+    assert "b) Đánh giá độ phức tạp" in cau["noi_dung"]
+    assert "Không gian phụ" not in cau["noi_dung"]
+    assert "Trường hợp xấu nhất" in cau["dap_an"]
+    assert "Không gian phụ trung bình O(log n)." in cau["dap_an"]
+
+    de_docx = exam_export.xuat_de_thi_docx(
+        [
+            {
+                "thu_tu": 1,
+                "diem": 2.5,
+                "loai_cau": "MCQ",
+                "noi_dung": "Cấu trúc Stack hoạt động theo nguyên tắc nào?",
+                "lua_chon": {"A": "FIFO", "B": "LIFO", "C": "Tree", "D": "Graph"},
+            },
+            {
+                "thu_tu": 2,
+                "diem": 7.5,
+                "loai_cau": "ESSAY",
+                "noi_dung": "Phân tích thuật toán tìm kiếm nhị phân.",
+            },
+        ],
+        tieu_de="Đề thi mẫu",
+        ma_mon_hoc="DSA",
+    )
+    ds_nguoc, loi_nguoc = reader.doc_word_upload(de_docx)
+    assert not loi_nguoc and len(ds_nguoc) == 2
+    assert ds_nguoc[0]["loai_cau"] == "MCQ"
+    assert ds_nguoc[0]["lua_chon"] == {"A": "FIFO", "B": "LIFO", "C": "Tree", "D": "Graph"}
+    assert "Cấu trúc Stack" in ds_nguoc[0]["noi_dung"]
+    assert ds_nguoc[1]["loai_cau"] == "ESSAY"
+    assert "Phân tích thuật toán tìm kiếm nhị phân." in ds_nguoc[1]["noi_dung"]
+
+
+def test_sts_rules_so_am_mot_ben_nghi_van_va_dap_an_mcq() -> None:
+    assert sts_rules._trich_so("Chọn từ 1-4 phần tử") == {"1", "4"}
+    assert sts_rules._trich_so("Vòng lặp chạy n-1 bước và (n)-1 phép gán") == {"1"}
+    assert sts_rules._trich_so("Giá trị ban đầu là -05.0 và -0.0") == {"-5", "0"}
+
+    assert any(
+        "số liệu" in r
+        for r in sts_rules.kiem_tra_bay(
+            "Hàm trả về -1 khi không tìm thấy phần tử",
+            "Hàm trả về 1 khi không tìm thấy phần tử",
+        )
+    )
+    assert any(
+        "số liệu" in r
+        for r in sts_rules.kiem_tra_bay(
+            "Độ phức tạp thuật toán sắp xếp là O(n^2)",
+            "Độ phức tạp thuật toán sắp xếp là O(n log n)",
+        )
+    )
+
+    for cau_hoi_nghi_van in (
+        "Cây AVL có luôn cân bằng không?",
+        "Cây AVL có luôn cân bằng hay không?",
+        "Cây AVL luôn cân bằng phải không?",
+    ):
+        assert (
+            sts_rules.kiem_tra_bay(
+                cau_hoi_nghi_van,
+                "Cây AVL có luôn tự cân bằng?",
+            )
+            == []
+        )
+    assert any(
+        "phủ định" in r
+        for r in sts_rules.kiem_tra_bay(
+            "Cây BST có thể không cân bằng hay không?",
+            "Cây BST luôn cân bằng?",
+        )
+    )
+
+    for moi, kho in (
+        ("n + 1", "n - 1"),
+        ("x == y", "x != y"),
+        ("a < b", "a > b"),
+        ("n * 2", "n / 2"),
+        ("Cân bằng", "Không cân bằng"),
+        ("5 phần tử", "15 phần tử"),
+        ("O(n)", "O(n^2)"),
+        (";", ":"),
+        (";", "int"),
+        ("Không", "Không gian"),
+    ):
+        assert any(
+            "Khác đáp án đúng MCQ" in r
+            for r in sts_rules.canh_bao_dap_an_mcq(moi, kho)
+        ), f"Phải cảnh báo cho cặp ({moi!r}, {kho!r})"
+
+    assert sts_rules.canh_bao_dap_an_mcq(";", " ; ") == []
+    assert sts_rules.canh_bao_dap_an_mcq("O(n^2)", "O(n^2) (trường hợp xấu nhất)") == []
+
+
+def test_embed_lock_bao_ve_load_segment_encode(monkeypatch: pytest.MonkeyPatch) -> None:
+    import threading
+    import time
+
+    import numpy as np
+
+    from core import embed
+
+    assert isinstance(getattr(embed, "_EMBED_LOCK", None), type(threading.Lock()))
+
+    so_lan_khoi_tao = 0
+    dang_chay_seg = 0
+    max_chay_seg = 0
+    dang_chay_enc = 0
+    max_chay_enc = 0
+    dem_lock = threading.Lock()
+    rao_load = threading.Barrier(4)
+    rao_embed = threading.Barrier(4)
+
+    class _FakeModel:
+        def __init__(self, _name: str) -> None:
+            nonlocal so_lan_khoi_tao
+            time.sleep(0.03)
+            with dem_lock:
+                so_lan_khoi_tao += 1
+
+        def encode(self, texts: list[str], **_kw: Any) -> np.ndarray:
+            nonlocal dang_chay_enc, max_chay_enc
+            with dem_lock:
+                dang_chay_enc += 1
+                max_chay_enc = max(max_chay_enc, dang_chay_enc)
+            time.sleep(0.03)
+            with dem_lock:
+                dang_chay_enc -= 1
+            return np.ones((len(texts), embed.EMBEDDING_DIM), dtype=np.float32)
+
+    def _fake_tokenize(text: str) -> str:
+        nonlocal dang_chay_seg, max_chay_seg
+        with dem_lock:
+            dang_chay_seg += 1
+            max_chay_seg = max(max_chay_seg, dang_chay_seg)
+        time.sleep(0.02)
+        with dem_lock:
+            dang_chay_seg -= 1
+        return text
+
+    monkeypatch.setattr(embed, "_model", None)
+    monkeypatch.setattr(embed, "SentenceTransformer", _FakeModel)
+    monkeypatch.setattr(embed.ViTokenizer, "tokenize", _fake_tokenize)
+
+    from concurrent.futures import ThreadPoolExecutor
+
+    def _worker_load() -> None:
+        rao_load.wait(timeout=2)
+        embed.load_model()
+
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        for fut in [pool.submit(_worker_load) for _ in range(4)]:
+            fut.result(timeout=5)
+    assert so_lan_khoi_tao == 1
+
+    def _worker_embed() -> None:
+        rao_embed.wait(timeout=2)
+        vec = embed.embed_one("Stack là gì?")
+        assert vec.shape == (embed.EMBEDDING_DIM,)
+
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        for fut in [pool.submit(_worker_embed) for _ in range(4)]:
+            fut.result(timeout=5)
+    assert max_chay_seg == 1
+    assert max_chay_enc == 1

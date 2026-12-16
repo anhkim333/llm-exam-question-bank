@@ -1,7 +1,9 @@
 from __future__ import annotations
-from contextlib import contextmanager
+
 import math
 import os
+from contextlib import contextmanager
+
 import numpy as np
 import psycopg2
 from dotenv import load_dotenv
@@ -12,6 +14,22 @@ load_dotenv()
 
 VECTOR_DIM = 768
 HASH_LEN = 64
+MAX_TEN_CHUONG = 200
+DEFAULT_HNSW_EF_SEARCH = 100
+MAX_HNSW_EF_SEARCH = 1000
+
+
+def _chuan_ma_mon(ma_mon_hoc: str | None) -> str:
+    """Chuẩn hóa mã học phần (bỏ khoảng trắng hai đầu, viết hoa)."""
+    return str(ma_mon_hoc or "").strip().upper()
+
+
+def _dat_hnsw_ef_search(cur, top_k: int, ef_search: int | None = None) -> int:
+    """Đặt hnsw.ef_search an toàn cho transaction hiện tại bằng set_config."""
+    gia_tri = ef_search if ef_search is not None else max(DEFAULT_HNSW_EF_SEARCH, top_k * 4)
+    gia_tri = max(1, min(MAX_HNSW_EF_SEARCH, int(gia_tri)))
+    cur.execute("SELECT set_config('hnsw.ef_search', %s, true)", (str(gia_tri),))
+    return gia_tri
 
 
 def _validate_vector(vec) -> np.ndarray:
@@ -75,22 +93,39 @@ def _db_cursor():
     """Quản lý vòng đời transaction và tự động đóng kết nối sau khi truy vấn."""
     conn = get_connection()
     try:
-        with conn:
-            with conn.cursor() as cur:
-                yield cur
+        with conn, conn.cursor() as cur:
+            yield cur
     finally:
         conn.close()
 
 
-def find_by_hash(ma_bam: str, ma_mon_hoc: str | None = None) -> dict | None:
+def subject_exists(ma_mon_hoc: str) -> bool:
+    """Kiểm tra học phần có tồn tại trong bảng mon_hoc hay không."""
+    ma_mon = _chuan_ma_mon(ma_mon_hoc)
+    if not ma_mon:
+        return False
+    with _db_cursor() as cur:
+        cur.execute("SELECT 1 FROM mon_hoc WHERE ma_mon_hoc = %s", (ma_mon,))
+        return cur.fetchone() is not None
+
+
+def find_by_hash(
+    ma_bam: str,
+    ma_mon_hoc: str | None = None,
+    exclude_id: int | None = None,
+) -> dict | None:
     """Tìm câu hỏi đang hoạt động trùng mã băm SHA-256 (lọc theo học phần nếu truyền)."""
     _validate_hash(ma_bam)
 
     where_clauses = ["ch.ma_bam = %s", "ch.trang_thai = TRUE"]
     params: list = [ma_bam]
-    if ma_mon_hoc and ma_mon_hoc.strip():
+    ma_mon = _chuan_ma_mon(ma_mon_hoc)
+    if ma_mon:
         where_clauses.append("c.ma_mon_hoc = %s")
-        params.append(ma_mon_hoc.strip())
+        params.append(ma_mon)
+    if exclude_id is not None:
+        where_clauses.append("ch.ma_cau_hoi <> %s")
+        params.append(int(exclude_id))
 
     sql = f"""
         SELECT
@@ -166,18 +201,22 @@ def search_top_k(
     ma_mon_hoc: str,
     top_k: int = 10,
     ten_model: str | None = None,
+    ef_search: int | None = None,
 ) -> list[dict]:
     """Tìm Top-k câu hỏi gần nghĩa nhất trong cùng môn học (dùng cho STS)."""
     vec = _validate_vector(query_vector)
     if top_k < 1:
         raise ValueError("top_k phải lớn hơn hoặc bằng 1.")
+    ma_mon = _chuan_ma_mon(ma_mon_hoc)
+    if not ma_mon:
+        raise ValueError("Thiếu mã học phần.")
 
     where_clauses = [
         "c.ma_mon_hoc = %s",
         "ch.trang_thai = TRUE",
         "ch.vector_noi_dung IS NOT NULL",
     ]
-    where_params: list = [ma_mon_hoc]
+    where_params: list = [ma_mon]
 
     if ten_model is not None:
         where_clauses.append("ch.ten_model = %s")
@@ -205,6 +244,7 @@ def search_top_k(
     params = [vec, *where_params, vec, top_k]
 
     with _db_cursor() as cur:
+        _dat_hnsw_ef_search(cur, top_k, ef_search)
         cur.execute(sql, params)
         rows = cur.fetchall()
 
@@ -212,7 +252,7 @@ def search_top_k(
         {
             "ma_cau_hoi": int(r[0]),
             "ma_chuong": int(r[1]),
-            "ma_mon_hoc": r[2] or ma_mon_hoc,
+            "ma_mon_hoc": r[2] or ma_mon,
             "ten_chuong": r[3] or "",
             "ma_muc_do": int(r[4]) if r[4] is not None else None,
             "ten_muc_do": r[5] or "",
@@ -233,6 +273,7 @@ def search_str_candidates(
     ma_chuong: int | None = None,
     loai_cau: str | None = None,
     ten_model: str | None = None,
+    ef_search: int | None = None,
 ) -> list[dict]:
     """Lọc thô Top-k ứng viên cho Module 2 (STR), hỗ trợ 1 môn hoặc tất cả môn."""
     vec = _validate_vector(query_vector)
@@ -245,9 +286,10 @@ def search_str_candidates(
     ]
     where_params: list = []
 
-    if ma_mon_hoc:
+    ma_mon = _chuan_ma_mon(ma_mon_hoc)
+    if ma_mon:
         where_clauses.append("c.ma_mon_hoc = %s")
-        where_params.append(ma_mon_hoc.strip())
+        where_params.append(ma_mon)
 
     if ma_chuong is not None:
         where_clauses.append("ch.ma_chuong = %s")
@@ -286,6 +328,7 @@ def search_str_candidates(
     params = [vec, *where_params, vec, top_k]
 
     with _db_cursor() as cur:
+        _dat_hnsw_ef_search(cur, top_k, ef_search)
         cur.execute(sql, params)
         rows = cur.fetchall()
 
@@ -326,12 +369,19 @@ def insert_duplicate_log(
         VALUES (%s, %s, %s, %s, %s)
         RETURNING ma_lich_su
     """
-    with _db_cursor() as cur:
-        cur.execute(
-            sql,
-            (ma_cau_hoi_goc, noi_dung_kiem_tra, ma_cau_hoi_trung, diem, thuat_toan_su_dung),
-        )
-        return int(cur.fetchone()[0])
+    try:
+        with _db_cursor() as cur:
+            cur.execute(
+                sql,
+                (ma_cau_hoi_goc, noi_dung_kiem_tra, ma_cau_hoi_trung, diem, thuat_toan_su_dung),
+            )
+            return int(cur.fetchone()[0])
+    except psycopg2.IntegrityError as err:
+        if err.pgcode == "23503":
+            raise ValueError(
+                "Không thể ghi log trùng lặp: ma_cau_hoi_trung hoặc ma_cau_hoi_goc không tồn tại."
+            ) from err
+        raise
 
 
 def _get_or_insert_chapter(
@@ -349,7 +399,7 @@ def _get_or_insert_chapter(
         )
     else:
         cur.execute(
-            "SELECT ma_chuong FROM chuong WHERE ma_mon_hoc = %s AND ten_chuong ILIKE %s LIMIT 1",
+            "SELECT ma_chuong FROM chuong WHERE ma_mon_hoc = %s AND LOWER(ten_chuong) = LOWER(%s) LIMIT 1",
             (ma_mon, ten_chuong),
         )
     row = cur.fetchone()
@@ -366,7 +416,7 @@ def _get_or_insert_chapter(
 
 def find_or_create_chapter(ma_mon_hoc: str, chuong: str | int) -> int:
     """Tìm ma_chuong theo số thứ tự hoặc tên; nếu chưa có thì tự tạo mới trong học phần."""
-    ma_mon = str(ma_mon_hoc or "").strip()
+    ma_mon = _chuan_ma_mon(ma_mon_hoc)
     if not ma_mon:
         raise ValueError("Thiếu mã học phần.")
 
@@ -376,6 +426,10 @@ def find_or_create_chapter(ma_mon_hoc: str, chuong: str | int) -> int:
         gt = str(chuong or "").strip()
     if not gt:
         raise ValueError("Thiếu thông tin chương / chủ đề.")
+    if len(gt) > MAX_TEN_CHUONG:
+        raise ValueError(
+            f"Tên chương vượt quá giới hạn {MAX_TEN_CHUONG} ký tự (nhận {len(gt)} ký tự)."
+        )
 
     with _db_cursor() as cur:
         cur.execute("SELECT 1 FROM mon_hoc WHERE ma_mon_hoc = %s", (ma_mon,))
@@ -406,7 +460,7 @@ def get_exam_candidates(
     exclude_last_n_exams: int = 0,
 ) -> list[dict]:
     """Lấy toàn bộ bể câu hỏi hợp lệ của môn học, kèm số lần đã dùng và lọc câu trong N đề gần nhất."""
-    ma_mon = str(ma_mon_hoc or "").strip()
+    ma_mon = _chuan_ma_mon(ma_mon_hoc)
     if not ma_mon:
         raise ValueError("Thiếu mã học phần.")
     if exclude_last_n_exams < 0:
@@ -566,7 +620,7 @@ def save_exam(
 ) -> dict:
     """Lưu đề thi gốc vào de_thi và chi_tiet_de_thi trong 1 Transaction duy nhất."""
     ma_de = str(ma_de_thi or "").strip()
-    ma_mon = str(ma_mon_hoc or "").strip()
+    ma_mon = _chuan_ma_mon(ma_mon_hoc)
     td = str(tieu_de or "").strip()
     if not ma_de:
         raise ValueError("Thiếu mã đề thi (ma_de_thi).")
@@ -629,9 +683,10 @@ def list_exams(ma_mon_hoc: str | None = None, limit: int = 50) -> list[dict]:
 
     where_sql = ""
     params: list = []
-    if ma_mon_hoc and ma_mon_hoc.strip():
+    ma_mon = _chuan_ma_mon(ma_mon_hoc)
+    if ma_mon:
         where_sql = "WHERE d.ma_mon_hoc = %s"
-        params.append(ma_mon_hoc.strip())
+        params.append(ma_mon)
     params.append(int(limit))
 
     sql = f"""
@@ -769,7 +824,7 @@ def get_overview() -> dict[str, int]:
 
 def get_catalog(ma_mon_hoc: str | None = None) -> dict[str, list[dict]]:
     """Lấy danh sách học phần (kèm số câu), chương và 4 mức Bloom cho UI."""
-    mon_loc = ma_mon_hoc.strip() if ma_mon_hoc and ma_mon_hoc.strip() else None
+    mon_loc = _chuan_ma_mon(ma_mon_hoc) or None
     with _db_cursor() as cur:
         cur.execute(
             """
@@ -832,7 +887,7 @@ def create_subject(
     mo_ta: str | None = None,
 ) -> dict:
     """Thêm một học phần mới vào bảng mon_hoc."""
-    ma = str(ma_mon_hoc or "").strip().upper().replace(" ", "")
+    ma = _chuan_ma_mon(ma_mon_hoc).replace(" ", "")
     ten = str(ten_mon_hoc or "").strip()
     if not ma or not ten:
         raise ValueError("Mã học phần và tên học phần không được để trống.")

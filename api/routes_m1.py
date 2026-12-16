@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from typing import Any
+from typing import Annotated, Any
 
 from fastapi import APIRouter, File, Form, HTTPException, UploadFile
 
@@ -11,7 +11,7 @@ from api.schemas import (
     MonHocPayload,
 )
 from core import db
-from core.clean import chuan_hoa_dap_an_mcq
+from core.clean import chuan_hoa_dap_an_mcq, clean_question
 from core.ingestion import import_data, reader
 from core.sts_processing import sts
 
@@ -86,11 +86,15 @@ def them_mot_cau_hoi(payload: CauHoiPayload):
 
 @router.post("/cau-hoi/import/xem-truoc")
 def xem_truoc_file_import(
-    file: UploadFile = File(...),
-    ma_mon_hoc: str = Form("DSA"),
-    kiem_tra_sts: bool = Form(True),
+    file: Annotated[UploadFile, File(...)],
+    ma_mon_hoc: Annotated[str, Form()] = "DSA",
+    kiem_tra_sts: Annotated[bool, Form()] = True,
 ):
     """Đọc file .xlsx / .docx tải lên từ client và quét trùng STS từng câu trước khi lưu."""
+    ma_mon = ma_mon_hoc.strip()
+    if not ma_mon:
+        raise HTTPException(status_code=400, detail="Mã học phần không được để trống.")
+
     try:
         noi_dung_bytes = file.file.read(MAX_IMPORT_BYTES + 1)
     finally:
@@ -121,27 +125,66 @@ def xem_truoc_file_import(
             ),
         )
 
-    ket_qua_tung_cau = []
+    ket_qua_tung_cau: list[dict[str, Any]] = []
+    da_thay_hash: dict[str, tuple[int, str]] = {}
     for idx, cau in enumerate(cac_cau, start=1):
+        dap_an_mcq = _trich_dap_an_mcq(cau)
+        try:
+            da_sach = clean_question(str(cau.get("noi_dung") or ""), dap_an_mcq)
+        except ValueError as err:
+            loi_doc.append(f"Câu {idx}: {err}")
+            continue
+
+        ma_bam = da_sach["content_hash"]
+        cau_sach = da_sach["clean_text"]
         sts_info = None
-        if kiem_tra_sts and cau.get("noi_dung"):
-            try:
-                sts_info = sts.kiem_tra_trung(
-                    cau["noi_dung"],
-                    ma_mon_hoc,
-                    top_k=3,
-                    ghi_log=False,
-                    dap_an_dung_moi=_trich_dap_an_mcq(cau),
-                ).to_dict()
-            except ValueError:
-                sts_info = None
+        if ma_bam in da_thay_hash:
+            thu_tu_goc, noi_dung_goc = da_thay_hash[ma_bam]
+            sts_info = sts.KetQuaKiemTra(
+                ket_luan=sts.TRUNG,
+                trung_hash=True,
+                thuat_toan="HASH_NOI_BO",
+                diem_cao_nhat=1.0,
+                ung_vien=[
+                    sts.UngVien(
+                        ma_cau_hoi=0,
+                        noi_dung=noi_dung_goc,
+                        diem_cosine=1.0,
+                        ket_luan=sts.TRUNG,
+                        ket_luan_tho=sts.TRUNG,
+                        ma_hien_thi=f"FILE-#{thu_tu_goc}",
+                        phan_tram_tuong_dong=100.0,
+                        ten_chuong="Trùng trong cùng file import",
+                    )
+                ],
+                noi_dung_da_lam_sach=cau_sach,
+            ).to_dict()
+        else:
+            if kiem_tra_sts:
+                try:
+                    sts_info = sts.kiem_tra_trung(
+                        cau["noi_dung"],
+                        ma_mon,
+                        top_k=3,
+                        ghi_log=False,
+                        dap_an_dung_moi=dap_an_mcq,
+                    ).to_dict()
+                except ValueError as err:
+                    loi_doc.append(f"Câu {idx}: {err}")
+                    continue
+            da_thay_hash[ma_bam] = (len(ket_qua_tung_cau) + 1, cau_sach)
+
         ket_qua_tung_cau.append(
-            {"thu_tu": idx, "cau_hoi": cau, "kiem_tra_sts": sts_info}
+            {
+                "thu_tu": len(ket_qua_tung_cau) + 1,
+                "cau_hoi": cau,
+                "kiem_tra_sts": sts_info,
+            }
         )
 
     return {
         "ten_file": file.filename,
-        "tong_doc_duoc": len(cac_cau),
+        "tong_doc_duoc": len(ket_qua_tung_cau),
         "loi_doc_file": loi_doc,
         "danh_sach": ket_qua_tung_cau,
     }

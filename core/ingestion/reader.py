@@ -51,13 +51,13 @@ COT_EXCEL: dict[str, str] = {
 }
 
 _MAU_CAU = re.compile(
-    r"^(?:câu\s*hỏi|cau\s*hoi|câu|cau|bài|bai|question|q)\s*(\d+)\s*(?::|\.(?!\d)|\)|\-|–|—)\s*(.*)$",
+    r"^(?:câu\s*hỏi|cau\s*hoi|câu|cau|bài|bai|question|q)\s*(\d+)(?:\s*\([^)]*\))?\s*(?::|\.(?!\d)|\)|\-|–|—)\s*(.*)$",
     re.IGNORECASE,
 )
-_MAU_LUA_CHON = re.compile(r"^\s*(\*?)\s*([A-Da-d])\s*(\*?)\s*[.)]\s*(.+)$")
+_MAU_LUA_CHON = re.compile(r"^\s*(\*?)\s*([A-D])\s*(\*?)\s*[.)]\s*(.+)$")
 _MAU_LUA_CHON_NOI_TIEP = re.compile(r"(?:^|\s{2,}|\t)(\*?[A-D]\*?\s*[.)]\s*)")
 _MAU_DAP_AN = re.compile(
-    r"^(?:đáp\s*án|dap\s*an|answer|key)(?:\s*đúng|\s*dung)?\s*[:=\-–—]\s*(.+)$",
+    r"^(?:đáp\s*án|dap\s*an|answer|key)(?:\s*đúng|\s*dung)?\s*[:=\-–—]\s*(.*)$",
     re.IGNORECASE,
 )
 _MAU_THE = re.compile(r"\[(chương|chuong|bloom|clo|loại|loai)\s*[:=]\s*([^\]]+)\]", re.IGNORECASE)
@@ -184,21 +184,31 @@ def _gom_khoi_cau_word(cac_dong: list[str]) -> list[tuple[str, list[str]]]:
 
 def _phan_tich_khoi_word(ma_cau: str, dong_cau: list[str]) -> tuple[dict[str, Any] | None, str | None]:
     dong_de: list[str] = []
+    dong_dap_an: list[str] = []
     lua_chon = {nhan: "" for nhan in CAC_LUA_CHON}
-    dap_an, da_sao = "", ""
+    da_sao = ""
+    dang_doc_dap_an = False
 
     for dong in dong_cau:
         if khop_da := _MAU_DAP_AN.match(dong):
-            dap_an = khop_da.group(1).strip()
+            dang_doc_dap_an = True
+            phan = khop_da.group(1).strip()
+            if phan:
+                dong_dap_an.append(phan)
+            continue
+        if dang_doc_dap_an:
+            dong_dap_an.append(dong)
             continue
         for doan in _tach_dong_lua_chon(dong):
             if khop_lc := _MAU_LUA_CHON.match(doan):
-                ky_tu = khop_lc.group(2).upper()
+                ky_tu = khop_lc.group(2)
                 lua_chon[ky_tu] = khop_lc.group(4).strip()
                 if (khop_lc.group(1) or khop_lc.group(3)) and not da_sao:
                     da_sao = ky_tu
             else:
                 dong_de.append(doan)
+
+    dap_an = "\n".join(dong_dap_an).strip()
 
     van_de = "\n".join(dong_de)
     the = {"chuong": "", "bloom": "", "clo": "", "loai": ""}
