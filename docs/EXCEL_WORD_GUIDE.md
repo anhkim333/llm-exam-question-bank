@@ -37,7 +37,10 @@ Không phân biệt chữ hoa/thường, dấu tiếng Việt, khoảng trắng 
 | Mức độ Bloom | Có *(hoặc điền mặc định)* | `bloom`, `mucdobloom`, `mucdo`, `capdo`, `level` |
 | Chuẩn đầu ra (CLO) | Không | `clo`, `chuandaura`, `cdr` |
 | Mức độ vận dụng | Không | `mucdovandung`, `dokho`, `difficulty` |
-| Loại câu | Không | `loaicau`, `loai`, `loaicauhoi`, `dangcau`, `type` |
+| Loại câu | Không | `loaicau`, `loai`, `loaicauhoi`, `dangcau`, `type` (`MCQ`, `ESSAY`, `GROUP_ESSAY`, `GROUP_MCQ`) |
+| Mã nhóm (câu nhiều ý) | Không | `manhom`, `macaucha`, `nhom`, `nhomcau`, `group`, `groupid`, `parentid` |
+| Thứ tự ý con | Với ý con | `thutuy`, `y`, `ycon`, `suborder`, `part`, `sttcon` (`1, 2, 3` hoặc `a, b, c`) |
+| Trọng số điểm | Không | `trongso`, `diem`, `heso`, `weight`, `score` (số dương, bỏ trống = chia đều) |
 | Phương án A | **Với MCQ** | `a`, `phuongana`, `luachona`, `optiona` |
 | Phương án B | **Với MCQ** | `b`, `phuonganb`, `luachonb`, `optionb` |
 | Phương án C | **Với MCQ** | `c`, `phuonganc`, `luachonc`, `optionc` |
@@ -54,6 +57,22 @@ Các cột phụ khác (`STT`, `MaCauHoi`, `MaNguon`, `MaMonHoc`) được bỏ 
 | 6 | 3 | CLO3 | ESSAY | Trình bày thuật toán duyệt đồ thị BFS từ đỉnh s. | | | | | Dùng hàng đợi, đánh dấu đỉnh đã thăm. |
 
 Nếu bỏ trống cột `LoaiCau`: có ít nhất một phương án A–D sẽ tự nhận là `MCQ`, ngược lại là `ESSAY`.
+
+### 2.3. Quy chuẩn câu hỏi nhiều ý (`GROUP_ESSAY` & `GROUP_MCQ`)
+
+File Excel cũ không có cột `MaNhom` / `ThuTuY` vẫn đọc bình thường 100%. Khi cần nhập **Tự luận nhiều ý** (`GROUP_ESSAY`) hoặc **Chùm trắc nghiệm dùng chung ngữ liệu** (`GROUP_MCQ`):
+
+- Dòng **đề dẫn Cha**: điền cùng `MaNhom`, để trống `ThuTuY` (và tùy chọn đặt `LoaiCau` là `GROUP_ESSAY` hoặc `GROUP_MCQ`; nếu bỏ trống `Chuong`/`Bloom` sẽ tự lấy theo ý con đầu tiên).
+- Các dòng **ý Con**: điền cùng `MaNhom`, điền `ThuTuY` (`1, 2, 3` hoặc `a, b, c`), mỗi ý con tự có `Chuong`, `Bloom`, `CLO`, `DapAn` (và tùy chọn `TrongSo`) riêng. Không trộn `MCQ` và `ESSAY` trong cùng một nhóm.
+
+| MaNhom | ThuTuY | LoaiCau | NoiDung | A | B | C | D | DapAn | Chuong | Bloom | CLO | TrongSo |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| TL01 | | GROUP_ESSAY | Cho mảng `A = [5, 2, 9, 1]`. Thực hiện: | | | | | | 2 | | | |
+| TL01 | a | ESSAY | Mô phỏng từng bước QuickSort. | | | | | Phân hoạch... | 2 | 2 | CLO2 | 1.5 |
+| TL01 | b | ESSAY | Đánh giá độ phức tạp xấu nhất. | | | | | O(n²) | 2 | 4 | CLO3 | 1.0 |
+| MCQ01 | | GROUP_MCQ | Cho cây BST chèn lần lượt `8, 3, 10`. | | | | | | 3 | | | |
+| MCQ01 | 1 | MCQ | Nút gốc của cây là giá trị nào? | 3 | 8 | 10 | 1 | B | 3 | 1 | CLO1 | |
+| MCQ01 | 2 | MCQ | Duyệt trung tự (LNR) cho dãy nào? | 3,8,10 | 8,3,10 | 10,8,3 | 3,10,8 | A | 3 | 2 | CLO2 | |
 
 ## 3. Quy chuẩn file Word (`.docx`)
 

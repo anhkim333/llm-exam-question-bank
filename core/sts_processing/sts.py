@@ -5,7 +5,7 @@ from collections.abc import Callable
 from dataclasses import asdict, dataclass, field
 from typing import Any
 
-from core.clean import clean_question
+from core.clean import clean_question, ghep_ngu_canh_cau_con, tao_ma_bam
 from core.sts_processing.sts_rules import canh_bao_dap_an_mcq, kiem_tra_bay
 
 logger = logging.getLogger(__name__)
@@ -47,12 +47,17 @@ def _trich_metadata(dong: dict[str, Any], ma_mon_hoc: str) -> dict[str, Any]:
     if not clo_tho and isinstance(dap_an, dict):
         clo_tho = dap_an.get("clo")
 
+    ma_cau_cha_tho = dong.get("ma_cau_cha")
+    thu_tu_y_tho = dong.get("thu_tu_y")
     return {
         "ma_hien_thi": _tao_ma_hien_thi(ma_cau_hoi, mon, dap_an),
         "ten_chuong": str(dong.get("ten_chuong") or ""),
         "ma_muc_do": int(ma_muc_do_tho) if ma_muc_do_tho is not None else None,
         "ten_muc_do": str(dong.get("ten_muc_do") or ""),
         "clo": str(clo_tho or ""),
+        "ma_cau_cha": int(ma_cau_cha_tho) if ma_cau_cha_tho is not None else None,
+        "thu_tu_y": int(thu_tu_y_tho) if thu_tu_y_tho is not None else None,
+        "noi_dung_cha": str(dong.get("noi_dung_cha") or ""),
     }
 
 
@@ -83,6 +88,9 @@ class UngVien:
     ma_muc_do: int | None = None
     ten_muc_do: str = ""
     clo: str = ""
+    ma_cau_cha: int | None = None
+    thu_tu_y: int | None = None
+    noi_dung_cha: str = ""
 
 
 @dataclass
@@ -235,8 +243,9 @@ def _tim_ung_vien(
     nguong_nghi_trung: float,
     ma_cau_hoi_bo_qua: int | None,
     dap_an_dung_moi: str = "",
+    van_ban_ma_hoa: str | None = None,
 ) -> list[UngVien]:
-    vector = pt.ma_hoa(cau_sach)
+    vector = pt.ma_hoa(van_ban_ma_hoa if van_ban_ma_hoa is not None else cau_sach)
     can_lay = top_k + (1 if ma_cau_hoi_bo_qua is not None else 0)
     dong_tho = pt.tim_top_k(vector, ma_mon_hoc, top_k=can_lay, ten_model=pt.ten_model)
     dong_tho = [
@@ -265,6 +274,7 @@ def kiem_tra_trung(
     ghi_log: bool = False,
     ma_cau_hoi_bo_qua: int | None = None,
     dap_an_dung_moi: str = "",
+    noi_dung_cha: str = "",
     phu_thuoc: PhuThuoc | None = None,
 ) -> KetQuaKiemTra:
     if top_k < 1:
@@ -274,8 +284,15 @@ def kiem_tra_trung(
 
     cau = clean_question(noi_dung_moi, dap_an_dung_moi)
     cau_sach = cau["clean_text"]
+    if noi_dung_cha and noi_dung_cha.strip():
+        cha_sach = clean_question(noi_dung_cha)["clean_text"]
+        van_ban_ngu_canh = ghep_ngu_canh_cau_con(cha_sach, cau_sach)
+        ma_bam = tao_ma_bam(van_ban_ngu_canh, dap_an_dung_moi)
+    else:
+        van_ban_ngu_canh = cau_sach
+        ma_bam = cau["content_hash"]
 
-    cau_trung = pt.tim_theo_hash(cau["content_hash"], ma_mon_hoc)
+    cau_trung = pt.tim_theo_hash(ma_bam, ma_mon_hoc)
     if cau_trung is not None and int(cau_trung["ma_cau_hoi"]) != ma_cau_hoi_bo_qua:
         ket_qua = _ket_qua_tu_hash(cau_sach, cau_trung, ma_mon_hoc, dap_an_dung_moi)
         if ghi_log:
@@ -297,6 +314,7 @@ def kiem_tra_trung(
         nguong_nghi_trung,
         ma_cau_hoi_bo_qua,
         dap_an_dung_moi,
+        van_ban_ma_hoa=van_ban_ngu_canh,
     )
     ket_luan = max(
         (u.ket_luan for u in ung_vien),

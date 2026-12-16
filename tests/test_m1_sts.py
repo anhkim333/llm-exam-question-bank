@@ -449,3 +449,49 @@ def test_embed_lock_bao_ve_load_segment_encode(monkeypatch: pytest.MonkeyPatch) 
             fut.result(timeout=5)
     assert max_chay_seg == 1
     assert max_chay_enc == 1
+
+
+def test_sts_kiem_tra_trung_theo_ngu_canh_cau_cha() -> None:
+    da_ma_hoa: list[str] = []
+    da_tim_hash: list[str] = []
+
+    def _ma_hoa(text: str) -> list[float]:
+        da_ma_hoa.append(text)
+        return [1.0, 0.0]
+
+    def _tim_hash(ma_bam: str, *_a: Any) -> dict[str, Any] | None:
+        da_tim_hash.append(ma_bam)
+        return None
+
+    pt = sts.PhuThuoc(
+        tim_theo_hash=_tim_hash,
+        ma_hoa=_ma_hoa,
+        tim_top_k=lambda *a, **k: [
+            {
+                "ma_cau_hoi": 21,
+                "noi_dung": "Đánh giá độ phức tạp thời gian.",
+                "diem_tuong_dong": 0.90,
+                "ma_cau_cha": 20,
+                "thu_tu_y": 2,
+                "noi_dung_cha": "Cho thuật toán QuickSort với mảng n phần tử.",
+                "dap_an": {"loai_cau": "ESSAY"},
+            }
+        ],
+        ghi_log_trung=lambda **_: 1,
+    )
+
+    kq = sts.kiem_tra_trung(
+        "Đánh giá độ phức tạp thời gian.",
+        "DSA",
+        noi_dung_cha="Cho thuật toán QuickSort với mảng n phần tử.",
+        phu_thuoc=pt,
+    )
+    assert da_ma_hoa == [
+        "Cho thuật toán QuickSort với mảng n phần tử.\nĐánh giá độ phức tạp thời gian."
+    ]
+    assert kq.noi_dung_da_lam_sach == "Đánh giá độ phức tạp thời gian."
+    assert da_tim_hash[0] != clean_question("Đánh giá độ phức tạp thời gian.")["content_hash"]
+    assert kq.ung_vien[0].ma_cau_cha == 20
+    assert kq.ung_vien[0].thu_tu_y == 2
+    assert kq.ung_vien[0].noi_dung_cha == "Cho thuật toán QuickSort với mảng n phần tử."
+

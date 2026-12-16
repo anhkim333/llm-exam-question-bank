@@ -64,6 +64,11 @@ def _dung_cau_hoi_tu_db(
 
         ma_muc_do = int(cau.get("ma_muc_do") or 1)
         ma_chuong = int(cau.get("ma_chuong") or 0)
+        ma_cha_raw = cau.get("ma_cau_cha")
+        thu_tu_y_raw = cau.get("thu_tu_y")
+        loai_nhom = str(cau.get("loai_nhom") or "").strip().upper()
+        if ma_cha_raw is not None and not loai_nhom:
+            loai_nhom = "GROUP_MCQ" if loai == "MCQ" else "GROUP_ESSAY"
         ket_qua.append(
             CauHoiTrongDe(
                 thu_tu=int(cau.get("thu_tu") or idx),
@@ -84,6 +89,10 @@ def _dung_cau_hoi_tu_db(
                 lua_chon=lua_chon,
                 dap_an_dung=da,
                 diem=float(cau.get("diem") or 0.0),
+                ma_cau_cha=int(ma_cha_raw) if ma_cha_raw is not None else None,
+                thu_tu_y=int(thu_tu_y_raw) if thu_tu_y_raw is not None else None,
+                noi_dung_cha=str(cau.get("noi_dung_cha") or ""),
+                loai_nhom=loai_nhom,
             )
         )
     return ket_qua

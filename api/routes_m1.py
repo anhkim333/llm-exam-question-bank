@@ -11,7 +11,13 @@ from api.schemas import (
     MonHocPayload,
 )
 from core import db
-from core.clean import chuan_hoa_dap_an_mcq, clean_question
+from core.clean import (
+    LOAI_CAU_CHA,
+    chuan_hoa_dap_an_mcq,
+    clean_question,
+    ghep_ngu_canh_cau_con,
+    tao_ma_bam,
+)
 from core.ingestion import import_data, reader
 from core.sts_processing import sts
 
@@ -128,14 +134,38 @@ def xem_truoc_file_import(
     ket_qua_tung_cau: list[dict[str, Any]] = []
     da_thay_hash: dict[str, tuple[int, str]] = {}
     for idx, cau in enumerate(cac_cau, start=1):
+        loai_cau = str(cau.get("loai_cau") or "").strip().upper()
+        if loai_cau in LOAI_CAU_CHA:
+            try:
+                clean_question(str(cau.get("noi_dung") or ""))
+            except ValueError as err:
+                loi_doc.append(f"Câu {idx}: {err}")
+                continue
+            ket_qua_tung_cau.append(
+                {
+                    "thu_tu": len(ket_qua_tung_cau) + 1,
+                    "cau_hoi": cau,
+                    "kiem_tra_sts": None,
+                }
+            )
+            continue
+
         dap_an_mcq = _trich_dap_an_mcq(cau)
+        noi_dung_cha = str(cau.get("noi_dung_cha") or "").strip()
         try:
             da_sach = clean_question(str(cau.get("noi_dung") or ""), dap_an_mcq)
+            if noi_dung_cha:
+                cha_sach = clean_question(noi_dung_cha)["clean_text"]
+                ma_bam = tao_ma_bam(
+                    ghep_ngu_canh_cau_con(cha_sach, da_sach["clean_text"]),
+                    dap_an_mcq,
+                )
+            else:
+                ma_bam = da_sach["content_hash"]
         except ValueError as err:
             loi_doc.append(f"Câu {idx}: {err}")
             continue
 
-        ma_bam = da_sach["content_hash"]
         cau_sach = da_sach["clean_text"]
         sts_info = None
         if ma_bam in da_thay_hash:
@@ -168,6 +198,7 @@ def xem_truoc_file_import(
                         top_k=3,
                         ghi_log=False,
                         dap_an_dung_moi=dap_an_mcq,
+                        noi_dung_cha=noi_dung_cha,
                     ).to_dict()
                 except ValueError as err:
                     loi_doc.append(f"Câu {idx}: {err}")

@@ -1,12 +1,14 @@
 from __future__ import annotations
 
 import hashlib
+import math
 import re
 import unicodedata
 from typing import Any
 
 KY_TU_WORD: dict[str, str] = {"“": '"', "”": '"', "‘": "'", "’": "'", "—": "-", "–": "-"}
 CAC_LUA_CHON: tuple[str, ...] = ("A", "B", "C", "D")
+LOAI_CAU_CHA: tuple[str, ...] = ("GROUP_ESSAY", "GROUP_MCQ")
 
 BANG_BLOOM: dict[str, int] = {
     "1": 1, "nhan biet": 1, "nho": 1, "ghi nho": 1, "remember": 1, "knowledge": 1, "de": 1, "co ban": 1,
@@ -18,6 +20,8 @@ BANG_BLOOM: dict[str, int] = {
 
 _NHOM_MCQ: set[str] = {"mcq", "tracnghiem", "tn", "multiplechoice", "singlechoice", "choice", "quiz"}
 _NHOM_ESSAY: set[str] = {"essay", "tuluan", "tl", "shortanswer", "open", "code", "baitap"}
+_NHOM_GROUP_ESSAY: set[str] = {"groupessay", "tuluannhieuy", "nhomtuluan", "nhomtl", "baitapnhieuy"}
+_NHOM_GROUP_MCQ: set[str] = {"groupmcq", "chummcq", "chumtracnghiem", "nhommcq", "nhomtn", "cloze", "reading"}
 _SO_SANG_LUA_CHON: dict[str, str] = {"1": "A", "2": "B", "3": "C", "4": "D"}
 
 _BANG_DAU_OA: dict[str, str] = {"à": "òa", "á": "óa", "ả": "ỏa", "ã": "õa", "ạ": "ọa"}
@@ -72,6 +76,20 @@ def tao_ma_bam(noi_dung_sach: str, dap_an_dung_mcq: str = "") -> str:
     if da_sach:
         chuoi_bam = f"{chuoi_bam}||mcq:{da_sach}"
     return hashlib.sha256(chuoi_bam.encode("utf-8")).hexdigest()
+
+
+def ghep_ngu_canh_cau_con(noi_dung_cha: str, noi_dung_con: str) -> str:
+    """Ghép đề dẫn Cha + xuống dòng + ý Con để tạo chuỗi băm/embedding theo ngữ cảnh."""
+    cha = str(noi_dung_cha or "").strip()
+    con = str(noi_dung_con or "").strip()
+    return f"{cha}\n{con}" if cha and con else (con or cha)
+
+
+def tao_ma_bam_nhom(noi_dung_cha_sach: str, loai_nhom: str) -> str:
+    """Tạo mã băm SHA-256 riêng cho dòng đề dẫn Cha (tránh đụng câu đơn cùng văn bản)."""
+    chuoi_bam = _chuan_hoa_chuoi_bam(noi_dung_cha_sach, bo_dau_cau_cuoi=True)
+    loai = str(loai_nhom or "").strip().upper()
+    return hashlib.sha256(f"{chuoi_bam}||group:{loai}".encode()).hexdigest()
 
 
 def clean_question(noi_dung_tho: str, dap_an_dung_mcq: str = "") -> dict[str, str]:
@@ -135,8 +153,12 @@ def chuan_hoa_khoa_cot(ten_cot: Any) -> str:
 
 
 def chuan_hoa_loai_cau(gia_tri: Any, lua_chon: dict[str, str] | None = None) -> str:
-    """Quy loại câu hỏi về chuẩn 'MCQ' hoặc 'ESSAY'."""
+    """Quy loại câu hỏi về chuẩn 'MCQ', 'ESSAY', 'GROUP_ESSAY' hoặc 'GROUP_MCQ'."""
     khoa = chuan_hoa_khoa_cot(gia_tri)
+    if khoa in _NHOM_GROUP_ESSAY:
+        return "GROUP_ESSAY"
+    if khoa in _NHOM_GROUP_MCQ:
+        return "GROUP_MCQ"
     if khoa in _NHOM_MCQ:
         return "MCQ"
     if khoa in _NHOM_ESSAY:
@@ -144,6 +166,37 @@ def chuan_hoa_loai_cau(gia_tri: Any, lua_chon: dict[str, str] | None = None) -> 
     if lua_chon and any(str(noi_dung_lc or "").strip() for noi_dung_lc in lua_chon.values()):
         return "MCQ"
     return "ESSAY"
+
+
+def chuan_hoa_thu_tu_y(gia_tri: Any) -> int | None:
+    """Chuẩn hóa thứ tự ý con ('1', '2', 'a', 'b)', 'ý 3'...) về số nguyên dương; rỗng -> None."""
+    chuoi = o_thanh_chuoi(gia_tri)
+    if not chuoi:
+        return None
+    s = bo_dau_thuong(chuoi).rstrip(").").strip()
+    s = re.sub(r"^(?:y|cau|part|sub)\s*", "", s).strip()
+    if s.isdigit():
+        so = int(s)
+        if so < 1:
+            raise ValueError(f"Thứ tự ý phải lớn hơn hoặc bằng 1 (nhận {gia_tri!r}).")
+        return so
+    if len(s) == 1 and "a" <= s <= "z":
+        return ord(s) - ord("a") + 1
+    raise ValueError(f"Thứ tự ý không hợp lệ: {gia_tri!r}.")
+
+
+def chuan_hoa_trong_so(gia_tri: Any) -> float | None:
+    """Chuẩn hóa trọng số điểm tùy chọn (> 0); rỗng -> None."""
+    chuoi = o_thanh_chuoi(gia_tri)
+    if not chuoi:
+        return None
+    try:
+        so = float(chuoi.replace(",", "."))
+    except ValueError as err:
+        raise ValueError(f"Trọng số điểm không hợp lệ: {gia_tri!r}.") from err
+    if not math.isfinite(so) or so <= 0:
+        raise ValueError(f"Trọng số điểm phải lớn hơn 0 (nhận {gia_tri!r}).")
+    return so
 
 
 def chuan_hoa_chuong(gia_tri: Any) -> str:
