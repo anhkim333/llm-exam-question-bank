@@ -12,9 +12,12 @@ from openpyxl.utils.exceptions import InvalidFileException
 
 from core.clean import (
     CAC_LUA_CHON,
+    LOAI_CAU_CHA,
     bo_dau_thuong,
     chuan_hoa_khoa_cot,
     chuan_hoa_loai_cau,
+    chuan_hoa_thu_tu_y,
+    chuan_hoa_trong_so,
     o_thanh_chuoi,
 )
 
@@ -40,6 +43,9 @@ _NHOM_COT_EXCEL: dict[str, tuple[str, ...]] = {
     "clo": ("clo", "chuandaura", "cdr"),
     "muc_do_van_dung": ("mucdovandung", "dokho", "difficulty"),
     "loai_cau": ("loaicau", "loai", "loaicauhoi", "dangcau", "type"),
+    "ma_nhom": ("manhom", "macaucha", "nhom", "nhomcau", "group", "groupid", "parentid"),
+    "thu_tu_y": ("thutuy", "y", "ycon", "suborder", "part", "sttcon"),
+    "trong_so": ("trongso", "diem", "heso", "weight", "score"),
     "A": ("a", "phuongana", "luachona", "optiona"),
     "B": ("b", "phuonganb", "luachonb", "optionb"),
     "C": ("c", "phuonganc", "luachonc", "optionc"),
@@ -81,8 +87,11 @@ def _tao_ban_ghi(
     muc_do_van_dung: str = "",
     loai_cau_tho: str = "",
     dap_an: str = "",
+    ma_nhom: str = "",
+    thu_tu_y: int | None = None,
+    trong_so: float | None = None,
 ) -> dict[str, Any]:
-    return {
+    ban_ghi: dict[str, Any] = {
         "nguon": nguon,
         "noi_dung": noi_dung,
         "chuong": chuong,
@@ -93,6 +102,13 @@ def _tao_ban_ghi(
         "lua_chon": lua_chon,
         "dap_an": dap_an,
     }
+    if ma_nhom:
+        ban_ghi["ma_nhom"] = ma_nhom
+    if thu_tu_y is not None:
+        ban_ghi["thu_tu_y"] = thu_tu_y
+    if trong_so is not None:
+        ban_ghi["trong_so"] = trong_so
+    return ban_ghi
 
 
 def _tach_dong_lua_chon(dong: str) -> list[str]:
@@ -129,6 +145,104 @@ def _tim_dong_tieu_de(
     return (tot_nhat[1], tot_nhat[2]) if tot_nhat is not None else None
 
 
+def _kiem_tra_va_gan_nhom(
+    ban_ghi_tho: list[dict[str, Any]],
+    loi: list[str],
+) -> list[dict[str, Any]]:
+    """Kiểm tra tính nhất quán nhóm Cha–Con (cùng MaNhom) và gắn ngữ cảnh Cha vào ý Con."""
+    if not any(bg.get("ma_nhom") for bg in ban_ghi_tho):
+        return ban_ghi_tho
+
+    nhom_map: dict[str, list[dict[str, Any]]] = {}
+    for bg in ban_ghi_tho:
+        ma = str(bg.get("ma_nhom") or "").strip()
+        if ma:
+            nhom_map.setdefault(ma.upper(), []).append(bg)
+
+    nhom_hop_le: dict[str, list[dict[str, Any]]] = {}
+    for khoa, dong_nhom in nhom_map.items():
+        ma_goc = str(dong_nhom[0]["ma_nhom"])
+        cac_cha: list[dict[str, Any]] = []
+        cac_con: list[dict[str, Any]] = []
+        co_loi_nhom = False
+        for dong in dong_nhom:
+            la_loai_cha = dong["loai_cau"] in LOAI_CAU_CHA
+            co_thu_tu = dong.get("thu_tu_y") is not None
+            if la_loai_cha and co_thu_tu:
+                loi.append(
+                    f"Nhóm '{ma_goc}' ({dong['nguon']}): dòng đề dẫn Cha không được có ThuTuY."
+                )
+                co_loi_nhom = True
+                continue
+            if la_loai_cha or not co_thu_tu:
+                cac_cha.append(dong)
+            else:
+                cac_con.append(dong)
+
+        if co_loi_nhom:
+            continue
+        if len(cac_cha) == 0:
+            loi.append(f"Nhóm '{ma_goc}': thiếu dòng đề dẫn Cha.")
+            continue
+        if len(cac_cha) > 1:
+            loi.append(f"Nhóm '{ma_goc}': có nhiều hơn 1 dòng đề dẫn Cha.")
+            continue
+        if not cac_con:
+            loi.append(f"Nhóm '{ma_goc}': dòng đề dẫn Cha chưa có ý con nào.")
+            continue
+
+        thu_tu_da_thay: set[int] = set()
+        bi_trung_tt = False
+        for con in cac_con:
+            tt = int(con["thu_tu_y"])
+            if tt in thu_tu_da_thay:
+                loi.append(f"Nhóm '{ma_goc}': bị trùng thứ tự ý ({tt}).")
+                bi_trung_tt = True
+                break
+            thu_tu_da_thay.add(tt)
+        if bi_trung_tt:
+            continue
+
+        tap_loai_con = {con["loai_cau"] for con in cac_con}
+        if len(tap_loai_con) > 1:
+            loi.append(
+                f"Nhóm '{ma_goc}': không được trộn lẫn câu MCQ và ESSAY trong cùng một nhóm."
+            )
+            continue
+
+        loai_con = next(iter(tap_loai_con))
+        loai_cha_suy = "GROUP_MCQ" if loai_con == "MCQ" else "GROUP_ESSAY"
+        cha = dict(cac_cha[0])
+        if cha["loai_cau"] in LOAI_CAU_CHA and cha["loai_cau"] != loai_cha_suy:
+            loi.append(
+                f"Nhóm '{ma_goc}': loại Cha ({cha['loai_cau']}) không khớp với loại ý con ({loai_con})."
+            )
+            continue
+        cha["loai_cau"] = loai_cha_suy
+
+        con_da_gan: list[dict[str, Any]] = []
+        for con in sorted(cac_con, key=lambda c: int(c["thu_tu_y"])):
+            con_moi = dict(con)
+            con_moi["noi_dung_cha"] = cha["noi_dung"]
+            con_moi["loai_nhom"] = loai_cha_suy
+            con_da_gan.append(con_moi)
+
+        nhom_hop_le[khoa] = [cha, *con_da_gan]
+
+    ket_qua: list[dict[str, Any]] = []
+    da_xuat_nhom: set[str] = set()
+    for bg in ban_ghi_tho:
+        ma = str(bg.get("ma_nhom") or "").strip()
+        if not ma:
+            ket_qua.append(bg)
+            continue
+        khoa = ma.upper()
+        if khoa in nhom_hop_le and khoa not in da_xuat_nhom:
+            da_xuat_nhom.add(khoa)
+            ket_qua.extend(nhom_hop_le[khoa])
+    return ket_qua
+
+
 def _doc_bang_du_lieu(
     cac_dong: list[tuple[Any, ...]],
     vi_tri_tieu_de: int,
@@ -150,7 +264,19 @@ def _doc_bang_du_lieu(
             loi.append(f"Dòng {so_dong}: thiếu nội dung câu hỏi.")
             continue
 
-        ket_qua.append(_tao_ban_ghi(
+        ma_nhom = _lay(dong, "ma_nhom")
+        try:
+            thu_tu_y = chuan_hoa_thu_tu_y(_lay(dong, "thu_tu_y"))
+            trong_so = chuan_hoa_trong_so(_lay(dong, "trong_so"))
+        except ValueError as err:
+            loi.append(f"Dòng {so_dong}: {err}")
+            continue
+
+        if not ma_nhom and thu_tu_y is not None:
+            loi.append(f"Dòng {so_dong}: có ThuTuY ({thu_tu_y}) nhưng thiếu MaNhom.")
+            continue
+
+        ban_ghi = _tao_ban_ghi(
             f"{tien_to_nguon}_dong_{so_dong}",
             noi_dung,
             {nhan: _lay(dong, nhan) for nhan in CAC_LUA_CHON},
@@ -160,8 +286,17 @@ def _doc_bang_du_lieu(
             muc_do_van_dung=_lay(dong, "muc_do_van_dung"),
             loai_cau_tho=_lay(dong, "loai_cau"),
             dap_an=_lay(dong, "dap_an"),
-        ))
-    return ket_qua, loi
+            ma_nhom=ma_nhom,
+            thu_tu_y=thu_tu_y,
+            trong_so=trong_so,
+        )
+        if not ma_nhom and ban_ghi["loai_cau"] in LOAI_CAU_CHA:
+            loi.append(
+                f"Dòng {so_dong}: loại câu {ban_ghi['loai_cau']} bắt buộc phải có MaNhom."
+            )
+            continue
+        ket_qua.append(ban_ghi)
+    return _kiem_tra_va_gan_nhom(ket_qua, loi), loi
 
 
 def _gom_khoi_cau_word(cac_dong: list[str]) -> list[tuple[str, list[str]]]:

@@ -10,16 +10,17 @@ from core.exam_generation.models import (
     SO_DE_LOAI_TRU_MAC_DINH,
     TONG_DIEM_MAC_DINH,
     CauHoiTrongDe,
+    ExamUnit,
     KetQuaSinhDe,
     MaDeThi,
     MaTranDeThi,
     PhuThuocSinhDe,
+    gom_thanh_khoi,
     kiem_tra_ma_tran,
-    trich_clo,
-    trich_loai_cau,
 )
 from core.exam_generation.solver import (
     giai_chon_cau,
+    khoi_hop_le_tinh,
     kiem_tra_kha_thi,
     xay_do_thi_xung_dot,
 )
@@ -39,11 +40,13 @@ __all__ = [
     "SO_DE_LOAI_TRU_MAC_DINH",
     "TONG_DIEM_MAC_DINH",
     "CauHoiTrongDe",
+    "ExamUnit",
     "KetQuaSinhDe",
     "MaDeThi",
     "MaTranDeThi",
     "PhuThuocSinhDe",
     "co_the_dao_lua_chon",
+    "gom_thanh_khoi",
     "kiem_tra_kha_thi",
     "kiem_tra_ma_tran",
     "phan_bo_diem",
@@ -90,20 +93,11 @@ def _loc_ung_vien_tinh(
     ung_vien: list[dict[str, Any]],
     ma_tran: MaTranDeThi,
 ) -> list[dict[str, Any]]:
-    """Loại sớm ứng viên bị cấm tĩnh bởi Bloom, Loại câu hoặc trần hi == 0 của Chương/CLO."""
+    """Loại sớm theo cấp Khối nguyên tử: chỉ giữ khối mà toàn bộ ý con thỏa ràng buộc tĩnh."""
     ket_qua: list[dict[str, Any]] = []
-    for u in ung_vien:
-        if ma_tran.phan_bo_bloom and int(u["ma_muc_do"]) not in ma_tran.phan_bo_bloom:
-            continue
-        if ma_tran.so_cau_loai and trich_loai_cau(u) not in ma_tran.so_cau_loai:
-            continue
-        ma_ch = int(u["ma_chuong"])
-        if ma_ch in ma_tran.rang_buoc_chuong and ma_tran.rang_buoc_chuong[ma_ch][1] == 0:
-            continue
-        clo = trich_clo(u)
-        if clo in ma_tran.rang_buoc_clo and ma_tran.rang_buoc_clo[clo][1] == 0:
-            continue
-        ket_qua.append(u)
+    for khoi in gom_thanh_khoi(ung_vien):
+        if khoi_hop_le_tinh(khoi, ma_tran):
+            ket_qua.extend(khoi.cac_cau)
     return ket_qua
 
 

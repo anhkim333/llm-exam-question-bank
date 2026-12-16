@@ -17,6 +17,10 @@ HASH_LEN = 64
 MAX_TEN_CHUONG = 200
 DEFAULT_HNSW_EF_SEARCH = 100
 MAX_HNSW_EF_SEARCH = 1000
+_LOAI_CAU_CHA = ("GROUP_ESSAY", "GROUP_MCQ")
+_DIEU_KIEN_KHONG_PHAI_CHA = (
+    "UPPER(COALESCE(ch.dap_an->>'loai_cau', 'ESSAY')) NOT IN ('GROUP_ESSAY', 'GROUP_MCQ')"
+)
 
 
 def _chuan_ma_mon(ma_mon_hoc: str | None) -> str:
@@ -171,27 +175,57 @@ def insert_question(
     ma_muc_do: int,
     noi_dung: str,
     ma_bam: str,
-    vector: np.ndarray,
-    ten_model: str,
+    vector: np.ndarray | None,
+    ten_model: str | None,
     dap_an: dict | None = None,
+    *,
+    ma_cau_cha: int | None = None,
+    thu_tu_y: int | None = None,
 ) -> int:
-    """Thêm câu hỏi mới vào database và trả về ma_cau_hoi vừa tạo."""
+    """Thêm câu hỏi mới (đơn, đề dẫn Cha hoặc ý Con) vào database và trả về ma_cau_hoi."""
     _validate_hash(ma_bam)
-    vec = _validate_vector(vector)
+    loai_cau = str((dap_an or {}).get("loai_cau") or "").strip().upper()
+    la_dong_cha = loai_cau in _LOAI_CAU_CHA
+
+    if la_dong_cha:
+        if ma_cau_cha is not None or thu_tu_y is not None:
+            raise ValueError("Dòng đề dẫn Cha không được có ma_cau_cha hoặc thu_tu_y.")
+        vec = _validate_vector(vector) if vector is not None else None
+        model_luu = ten_model if vec is not None else None
+    else:
+        if vector is None:
+            raise ValueError("Câu hỏi đơn hoặc ý con bắt buộc phải có vector_noi_dung.")
+        vec = _validate_vector(vector)
+        model_luu = ten_model
+        if thu_tu_y is not None and int(thu_tu_y) < 1:
+            raise ValueError("thu_tu_y phải lớn hơn hoặc bằng 1.")
+
     dap_an_json = Json(dap_an) if dap_an is not None else None
+    cha_id = int(ma_cau_cha) if ma_cau_cha is not None else None
+    thu_tu_con = int(thu_tu_y) if thu_tu_y is not None else None
 
     sql = """
         INSERT INTO cau_hoi (
             ma_chuong, ma_muc_do, noi_dung, dap_an,
-            ma_bam, vector_noi_dung, ten_model, trang_thai
+            ma_bam, vector_noi_dung, ten_model, ma_cau_cha, thu_tu_y, trang_thai
         )
-        VALUES (%s, %s, %s, %s, %s, %s, %s, TRUE)
+        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, TRUE)
         RETURNING ma_cau_hoi
     """
     with _db_cursor() as cur:
         cur.execute(
             sql,
-            (ma_chuong, ma_muc_do, noi_dung, dap_an_json, ma_bam, vec, ten_model),
+            (
+                ma_chuong,
+                ma_muc_do,
+                noi_dung,
+                dap_an_json,
+                ma_bam,
+                vec,
+                model_luu,
+                cha_id,
+                thu_tu_con,
+            ),
         )
         return int(cur.fetchone()[0])
 
@@ -215,6 +249,7 @@ def search_top_k(
         "c.ma_mon_hoc = %s",
         "ch.trang_thai = TRUE",
         "ch.vector_noi_dung IS NOT NULL",
+        _DIEU_KIEN_KHONG_PHAI_CHA,
     ]
     where_params: list = [ma_mon]
 
@@ -233,10 +268,15 @@ def search_top_k(
             COALESCE(ch.dap_an->>'clo', '') AS clo,
             ch.noi_dung,
             ch.dap_an,
-            1 - (ch.vector_noi_dung <=> %s) AS diem_tuong_dong
+            1 - (ch.vector_noi_dung <=> %s) AS diem_tuong_dong,
+            ch.ma_cau_cha,
+            ch.thu_tu_y,
+            COALESCE(cha.noi_dung, '') AS noi_dung_cha,
+            UPPER(COALESCE(cha.dap_an->>'loai_cau', '')) AS loai_nhom
         FROM cau_hoi ch
         JOIN chuong c ON ch.ma_chuong = c.ma_chuong
         LEFT JOIN muc_do_bloom b ON ch.ma_muc_do = b.ma_muc_do
+        LEFT JOIN cau_hoi cha ON ch.ma_cau_cha = cha.ma_cau_hoi
         WHERE {' AND '.join(where_clauses)}
         ORDER BY ch.vector_noi_dung <=> %s ASC
         LIMIT %s
@@ -260,6 +300,10 @@ def search_top_k(
             "noi_dung": r[7],
             "dap_an": r[8] if isinstance(r[8], dict) else {},
             "diem_tuong_dong": float(r[9]),
+            "ma_cau_cha": int(r[10]) if len(r) > 10 and r[10] is not None else None,
+            "thu_tu_y": int(r[11]) if len(r) > 11 and r[11] is not None else None,
+            "noi_dung_cha": (r[12] or "") if len(r) > 12 else "",
+            "loai_nhom": (r[13] or "") if len(r) > 13 else "",
         }
         for r in rows
     ]
@@ -283,6 +327,7 @@ def search_str_candidates(
     where_clauses = [
         "ch.trang_thai = TRUE",
         "ch.vector_noi_dung IS NOT NULL",
+        _DIEU_KIEN_KHONG_PHAI_CHA,
     ]
     where_params: list = []
 
@@ -316,11 +361,16 @@ def search_str_candidates(
             COALESCE(ch.dap_an->>'loai_cau', 'ESSAY') AS loai_cau,
             ch.noi_dung,
             ch.dap_an,
-            1 - (ch.vector_noi_dung <=> %s) AS diem_tuong_dong
+            1 - (ch.vector_noi_dung <=> %s) AS diem_tuong_dong,
+            ch.ma_cau_cha,
+            ch.thu_tu_y,
+            COALESCE(cha.noi_dung, '') AS noi_dung_cha,
+            UPPER(COALESCE(cha.dap_an->>'loai_cau', '')) AS loai_nhom
         FROM cau_hoi ch
         JOIN chuong c ON ch.ma_chuong = c.ma_chuong
         LEFT JOIN mon_hoc m ON c.ma_mon_hoc = m.ma_mon_hoc
         JOIN muc_do_bloom b ON ch.ma_muc_do = b.ma_muc_do
+        LEFT JOIN cau_hoi cha ON ch.ma_cau_cha = cha.ma_cau_hoi
         WHERE {' AND '.join(where_clauses)}
         ORDER BY ch.vector_noi_dung <=> %s ASC
         LIMIT %s
@@ -346,6 +396,10 @@ def search_str_candidates(
             "noi_dung": r[9],
             "dap_an": r[10] if isinstance(r[10], dict) else {},
             "diem_tuong_dong": float(r[11]),
+            "ma_cau_cha": int(r[12]) if len(r) > 12 and r[12] is not None else None,
+            "thu_tu_y": int(r[13]) if len(r) > 13 and r[13] is not None else None,
+            "noi_dung_cha": (r[14] or "") if len(r) > 14 else "",
+            "loai_nhom": (r[15] or "") if len(r) > 15 else "",
         }
         for r in rows
     ]
@@ -470,6 +524,7 @@ def get_exam_candidates(
         "c.ma_mon_hoc = %s",
         "ch.trang_thai = TRUE",
         "ch.vector_noi_dung IS NOT NULL",
+        _DIEU_KIEN_KHONG_PHAI_CHA,
     ]
     params: list = [ma_mon]
 
@@ -509,11 +564,16 @@ def get_exam_candidates(
             UPPER(COALESCE(ch.dap_an->>'loai_cau', 'ESSAY')) AS loai_cau,
             ch.noi_dung,
             ch.dap_an,
-            COALESCE(td.so_lan_da_dung, 0) AS so_lan_da_dung
+            COALESCE(td.so_lan_da_dung, 0) AS so_lan_da_dung,
+            ch.ma_cau_cha,
+            ch.thu_tu_y,
+            COALESCE(cha.noi_dung, '') AS noi_dung_cha,
+            UPPER(COALESCE(cha.dap_an->>'loai_cau', '')) AS loai_nhom
         FROM cau_hoi ch
         JOIN chuong c ON ch.ma_chuong = c.ma_chuong
         JOIN mon_hoc m ON c.ma_mon_hoc = m.ma_mon_hoc
         JOIN muc_do_bloom b ON ch.ma_muc_do = b.ma_muc_do
+        LEFT JOIN cau_hoi cha ON ch.ma_cau_cha = cha.ma_cau_hoi
         LEFT JOIN (
             SELECT ma_cau_hoi, COUNT(*) AS so_lan_da_dung
             FROM chi_tiet_de_thi
@@ -542,6 +602,10 @@ def get_exam_candidates(
             "noi_dung": r[10],
             "dap_an": r[11] if isinstance(r[11], dict) else {},
             "so_lan_da_dung": int(r[12]),
+            "ma_cau_cha": int(r[13]) if len(r) > 13 and r[13] is not None else None,
+            "thu_tu_y": int(r[14]) if len(r) > 14 and r[14] is not None else None,
+            "noi_dung_cha": (r[15] or "") if len(r) > 15 else "",
+            "loai_nhom": (r[16] or "") if len(r) > 16 else "",
         }
         for r in rows
     ]
@@ -598,6 +662,7 @@ def get_max_pair_similarity(question_ids: list[int]) -> dict | None:
           AND a.vector_noi_dung IS NOT NULL
           AND b.vector_noi_dung IS NOT NULL
           AND a.ten_model IS NOT DISTINCT FROM b.ten_model
+          AND (a.ma_cau_cha IS NULL OR b.ma_cau_cha IS NULL OR a.ma_cau_cha <> b.ma_cau_cha)
         ORDER BY diem_tuong_dong DESC
         LIMIT 1
     """
@@ -652,13 +717,14 @@ def save_exam(
             raise ValueError(f"Học phần '{ma_mon}' chưa tồn tại trong cơ sở dữ liệu.")
 
         cur.execute(
-            """
+            f"""
             SELECT COUNT(*)
             FROM cau_hoi ch
             JOIN chuong c ON ch.ma_chuong = c.ma_chuong
             WHERE ch.ma_cau_hoi = ANY(%s)
               AND c.ma_mon_hoc = %s
               AND ch.trang_thai = TRUE
+              AND {_DIEU_KIEN_KHONG_PHAI_CHA}
             """,
             (cac_ma_cau, ma_mon),
         )
@@ -792,11 +858,16 @@ def get_exam_detail(ma_de_thi: str) -> dict | None:
                 COALESCE(ch.dap_an->>'clo', '') AS clo,
                 UPPER(COALESCE(ch.dap_an->>'loai_cau', 'ESSAY')) AS loai_cau,
                 ch.noi_dung,
-                ch.dap_an
+                ch.dap_an,
+                ch.ma_cau_cha,
+                ch.thu_tu_y,
+                COALESCE(cha.noi_dung, '') AS noi_dung_cha,
+                UPPER(COALESCE(cha.dap_an->>'loai_cau', '')) AS loai_nhom
             FROM chi_tiet_de_thi ct
             JOIN cau_hoi ch ON ct.ma_cau_hoi = ch.ma_cau_hoi
             JOIN chuong c ON ch.ma_chuong = c.ma_chuong
             JOIN muc_do_bloom b ON ch.ma_muc_do = b.ma_muc_do
+            LEFT JOIN cau_hoi cha ON ch.ma_cau_cha = cha.ma_cau_hoi
             WHERE ct.ma_de_thi = %s
             ORDER BY ct.thu_tu ASC
             """,
@@ -826,6 +897,10 @@ def get_exam_detail(ma_de_thi: str) -> dict | None:
                 "loai_cau": r[9] or "ESSAY",
                 "noi_dung": r[10],
                 "dap_an": r[11] if isinstance(r[11], dict) else {},
+                "ma_cau_cha": int(r[12]) if len(r) > 12 and r[12] is not None else None,
+                "thu_tu_y": int(r[13]) if len(r) > 13 and r[13] is not None else None,
+                "noi_dung_cha": (r[14] or "") if len(r) > 14 else "",
+                "loai_nhom": (r[15] or "") if len(r) > 15 else "",
             }
             for r in rows
         ],
@@ -842,9 +917,11 @@ def delete_exam(ma_de_thi: str) -> bool:
         return cur.rowcount > 0
 
 def get_overview() -> dict[str, int]:
-    """Đếm tổng số câu hỏi đang hoạt động và tổng số học phần."""
+    """Đếm tổng số câu hỏi đang hoạt động (không tính dòng đề dẫn Cha) và tổng số học phần."""
     with _db_cursor() as cur:
-        cur.execute("SELECT COUNT(*) FROM cau_hoi WHERE trang_thai = TRUE")
+        cur.execute(
+            f"SELECT COUNT(*) FROM cau_hoi ch WHERE ch.trang_thai = TRUE AND {_DIEU_KIEN_KHONG_PHAI_CHA}"
+        )
         tong_cau_hoi = int(cur.fetchone()[0])
         cur.execute("SELECT COUNT(*) FROM mon_hoc")
         tong_mon_hoc = int(cur.fetchone()[0])
@@ -856,12 +933,14 @@ def get_catalog(ma_mon_hoc: str | None = None) -> dict[str, list[dict]]:
     mon_loc = _chuan_ma_mon(ma_mon_hoc) or None
     with _db_cursor() as cur:
         cur.execute(
-            """
+            f"""
             SELECT m.ma_mon_hoc, m.ten_mon_hoc, COUNT(ch.ma_cau_hoi) AS so_cau
             FROM mon_hoc m
             LEFT JOIN chuong c ON c.ma_mon_hoc = m.ma_mon_hoc
             LEFT JOIN cau_hoi ch
-                ON ch.ma_chuong = c.ma_chuong AND ch.trang_thai = TRUE
+                ON ch.ma_chuong = c.ma_chuong
+                AND ch.trang_thai = TRUE
+                AND {_DIEU_KIEN_KHONG_PHAI_CHA}
             GROUP BY m.ma_mon_hoc, m.ten_mon_hoc
             ORDER BY m.ma_mon_hoc
             """

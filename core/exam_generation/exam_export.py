@@ -225,6 +225,24 @@ def _dinh_dang_diem(diem: Any) -> str:
     return f" ({so:g} điểm)" if so > 0 else ""
 
 
+def _nhan_y_con(chi_so: int) -> str:
+    return chr(ord("a") + chi_so) if 0 <= chi_so < 26 else f"y{chi_so + 1}"
+
+
+def _gom_khoi_xuat(cac_cau: Sequence[Any]) -> list[tuple[int | None, str, list[Any]]]:
+    """Gom các câu hỏi liên tiếp có cùng ma_cau_cha để in đúng bố cục nhóm trên file Word."""
+    cac_khoi: list[tuple[int | None, str, list[Any]]] = []
+    for cau in cac_cau:
+        cha_raw = _lay(cau, "ma_cau_cha", None)
+        cha_id = int(cha_raw) if cha_raw not in (None, "") else None
+        noi_dung_cha = str(_lay(cau, "noi_dung_cha", "")).strip()
+        if cha_id is not None and cac_khoi and cac_khoi[-1][0] == cha_id:
+            cac_khoi[-1][2].append(cau)
+        else:
+            cac_khoi.append((cha_id, noi_dung_cha, [cau]))
+    return cac_khoi
+
+
 def _ghi_cau_hoi_vao_de(doc: Any, cau: Any, stt_hien_thi: int) -> None:
     diem_str = _dinh_dang_diem(_lay(cau, "diem", 0.0))
     noi_dung = str(_lay(cau, "noi_dung", "")).strip()
@@ -307,8 +325,25 @@ def xuat_de_thi_docx(
             _them_doan(
                 doc, f"PHẦN I. TRẮC NGHIỆM{diem_mcq}", co_chu=12, dam=True, khoang_truoc=4.0
             )
-        for idx, cau in enumerate(mcq, start=1):
-            _ghi_cau_hoi_vao_de(doc, cau, idx)
+        stt_mcq = 1
+        for ma_cha, noi_dung_cha, ds_cau in _gom_khoi_xuat(mcq):
+            if ma_cha is not None:
+                bat_dau = stt_mcq
+                ket_thuc = stt_mcq + len(ds_cau) - 1
+                nhan_dan = (
+                    f"Dùng ngữ liệu sau cho các câu {bat_dau}–{ket_thuc}:"
+                    if len(ds_cau) > 1
+                    else f"Dùng ngữ liệu sau cho câu {bat_dau}:"
+                )
+                _them_doan(
+                    doc, nhan_dan, co_chu=12, dam=True, nghieng=True, khoang_truoc=6.0, khoang_sau=2.0
+                )
+                if noi_dung_cha:
+                    p_dan = _them_doan(doc, noi_dung_cha, co_chu=12, khoang_sau=3.0)
+                    p_dan.paragraph_format.left_indent = Cm(0.3)
+            for cau in ds_cau:
+                _ghi_cau_hoi_vao_de(doc, cau, stt_mcq)
+                stt_mcq += 1
 
     if essay:
         if co_hai_phan:
@@ -316,8 +351,23 @@ def xuat_de_thi_docx(
             _them_doan(
                 doc, f"PHẦN II. TỰ LUẬN{diem_essay}", co_chu=12, dam=True, khoang_truoc=8.0
             )
-        for idx, cau in enumerate(essay, start=len(mcq) + 1):
-            _ghi_cau_hoi_vao_de(doc, cau, idx)
+        stt_essay = len(mcq) + 1
+        for ma_cha, noi_dung_cha, ds_cau in _gom_khoi_xuat(essay):
+            if ma_cha is None:
+                _ghi_cau_hoi_vao_de(doc, ds_cau[0], stt_essay)
+            else:
+                diem_khoi = _dinh_dang_diem(_tong_diem_nhom(ds_cau))
+                p_cha = _them_doan(doc, "", khoang_truoc=4.0, khoang_sau=2.0)
+                _them_run(p_cha, f"Câu {stt_essay}{diem_khoi}: ", co_chu=12, dam=True)
+                _them_run(p_cha, noi_dung_cha, co_chu=12)
+                for idx_y, cau in enumerate(ds_cau):
+                    diem_y = _dinh_dang_diem(_lay(cau, "diem", 0.0))
+                    noi_dung_y = str(_lay(cau, "noi_dung", "")).strip()
+                    p_y = _them_doan(doc, "", khoang_sau=2.0)
+                    p_y.paragraph_format.left_indent = Cm(0.5)
+                    _them_run(p_y, f"{_nhan_y_con(idx_y)}){diem_y} ", co_chu=12, dam=True)
+                    _them_run(p_y, noi_dung_y, co_chu=12)
+            stt_essay += 1
 
     _them_doan(
         doc,
@@ -393,15 +443,33 @@ def xuat_dap_an_docx(
     if essay:
         tieu_muc = "II. HƯỚNG DẪN CHẤM TỰ LUẬN" if mcq else "I. HƯỚNG DẪN CHẤM TỰ LUẬN"
         _them_doan(doc, tieu_muc, co_chu=12, dam=True, khoang_truoc=10.0)
-        for idx, cau in enumerate(essay, start=len(mcq) + 1):
-            diem_str = _dinh_dang_diem(_lay(cau, "diem", 0.0))
-            da = (
-                str(_lay_truong_cau(cau, "dap_an_dung", "")).strip()
-                or "(Chưa nhập hướng dẫn chấm)"
-            )
-            p = _them_doan(doc, "", khoang_truoc=3.0, khoang_sau=3.0)
-            _them_run(p, f"Câu {idx}{diem_str}: ", co_chu=12, dam=True)
-            _them_run(p, da, co_chu=12)
+        stt_essay = len(mcq) + 1
+        for ma_cha, _, ds_cau in _gom_khoi_xuat(essay):
+            if ma_cha is None:
+                cau = ds_cau[0]
+                diem_str = _dinh_dang_diem(_lay(cau, "diem", 0.0))
+                da = (
+                    str(_lay_truong_cau(cau, "dap_an_dung", "")).strip()
+                    or "(Chưa nhập hướng dẫn chấm)"
+                )
+                p = _them_doan(doc, "", khoang_truoc=3.0, khoang_sau=3.0)
+                _them_run(p, f"Câu {stt_essay}{diem_str}: ", co_chu=12, dam=True)
+                _them_run(p, da, co_chu=12)
+            else:
+                diem_khoi = _dinh_dang_diem(_tong_diem_nhom(ds_cau))
+                p_cha = _them_doan(doc, "", khoang_truoc=3.0, khoang_sau=2.0)
+                _them_run(p_cha, f"Câu {stt_essay}{diem_khoi}:", co_chu=12, dam=True)
+                for idx_y, cau in enumerate(ds_cau):
+                    diem_y = _dinh_dang_diem(_lay(cau, "diem", 0.0))
+                    da = (
+                        str(_lay_truong_cau(cau, "dap_an_dung", "")).strip()
+                        or "(Chưa nhập hướng dẫn chấm)"
+                    )
+                    p_y = _them_doan(doc, "", khoang_sau=2.0)
+                    p_y.paragraph_format.left_indent = Cm(0.5)
+                    _them_run(p_y, f"{_nhan_y_con(idx_y)}){diem_y}: ", co_chu=12, dam=True)
+                    _them_run(p_y, da, co_chu=12)
+            stt_essay += 1
 
     _ve_khung_chu_ky_uneti(doc)
     return _luu_bytes(doc)

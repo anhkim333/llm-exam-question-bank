@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import math
+from collections import Counter
 from collections.abc import Callable, Mapping
 from dataclasses import asdict, dataclass, field
 from typing import Any, TypeVar
@@ -57,6 +58,26 @@ class CauHoiTrongDe:
     lua_chon: dict[str, str]
     dap_an_dung: str
     diem: float
+    ma_cau_cha: int | None = None
+    thu_tu_y: int | None = None
+    noi_dung_cha: str = ""
+    loai_nhom: str = ""
+
+
+@dataclass(frozen=True)
+class ExamUnit:
+    unit_id: str
+    la_nhom: bool
+    loai_nhom: str
+    ma_cau_cha: int | None
+    noi_dung_cha: str
+    cac_cau: tuple[dict[str, Any], ...]
+    so_y: int
+    dem_bloom: dict[int, int]
+    dem_chuong: dict[int, int]
+    dem_clo: dict[str, int]
+    dem_loai: dict[str, int]
+    so_lan_da_dung_max: int
 
 
 @dataclass
@@ -115,6 +136,100 @@ def tao_ma_hien_thi(ung_vien: Mapping[str, Any], ma_mon_mac_dinh: str = "CH") ->
         return ma_rieng
     ma_mon = str(ung_vien.get("ma_mon_hoc") or ma_mon_mac_dinh).strip().upper()
     return f"{ma_mon}-{int(ung_vien['ma_cau_hoi']):04d}"
+
+
+def _tao_exam_unit(
+    unit_id: str,
+    *,
+    la_nhom: bool,
+    ma_cau_cha: int | None,
+    cac_cau: list[dict[str, Any]],
+) -> ExamUnit:
+    cac_cau_sap = tuple(
+        sorted(
+            cac_cau,
+            key=lambda c: (
+                int(c.get("thu_tu_y") or 0),
+                int(c["ma_cau_hoi"]),
+            ),
+        )
+    )
+    dem_bloom = dict(Counter(int(c["ma_muc_do"]) for c in cac_cau_sap))
+    dem_chuong = dict(Counter(int(c["ma_chuong"]) for c in cac_cau_sap))
+    dem_clo = dict(Counter(trich_clo(c) for c in cac_cau_sap))
+    dem_loai = dict(Counter(trich_loai_cau(c) for c in cac_cau_sap))
+    so_lan_max = max((int(c.get("so_lan_da_dung", 0)) for c in cac_cau_sap), default=0)
+
+    noi_dung_cha = ""
+    loai_nhom = ""
+    if la_nhom:
+        noi_dung_cha = next(
+            (str(c.get("noi_dung_cha") or "").strip() for c in cac_cau_sap if c.get("noi_dung_cha")),
+            "",
+        )
+        loai_nhom = next(
+            (str(c.get("loai_nhom") or "").strip().upper() for c in cac_cau_sap if c.get("loai_nhom")),
+            "",
+        )
+        if not loai_nhom:
+            loai_nhom = "GROUP_MCQ" if "MCQ" in dem_loai else "GROUP_ESSAY"
+
+    return ExamUnit(
+        unit_id=unit_id,
+        la_nhom=la_nhom,
+        loai_nhom=loai_nhom,
+        ma_cau_cha=ma_cau_cha,
+        noi_dung_cha=noi_dung_cha,
+        cac_cau=cac_cau_sap,
+        so_y=len(cac_cau_sap),
+        dem_bloom=dem_bloom,
+        dem_chuong=dem_chuong,
+        dem_clo=dem_clo,
+        dem_loai=dem_loai,
+        so_lan_da_dung_max=so_lan_max,
+    )
+
+
+def gom_thanh_khoi(ung_vien: list[dict[str, Any]]) -> list[ExamUnit]:
+    """Gom danh sách ứng viên phẳng thành các khối nguyên tử ExamUnit (câu đơn hoặc cụm Cha–Con)."""
+    nhom_map: dict[int, list[dict[str, Any]]] = {}
+    thu_tu_khoi: list[tuple[bool, int]] = []
+    don_map: dict[int, dict[str, Any]] = {}
+
+    for u in ung_vien:
+        cha_raw = u.get("ma_cau_cha")
+        if cha_raw is None:
+            ma_id = int(u["ma_cau_hoi"])
+            don_map[ma_id] = u
+            thu_tu_khoi.append((False, ma_id))
+        else:
+            cha_id = int(cha_raw)
+            if cha_id not in nhom_map:
+                nhom_map[cha_id] = []
+                thu_tu_khoi.append((True, cha_id))
+            nhom_map[cha_id].append(u)
+
+    ket_qua: list[ExamUnit] = []
+    for la_nhom, khoa_id in thu_tu_khoi:
+        if la_nhom:
+            ket_qua.append(
+                _tao_exam_unit(
+                    f"G:{khoa_id}",
+                    la_nhom=True,
+                    ma_cau_cha=khoa_id,
+                    cac_cau=nhom_map[khoa_id],
+                )
+            )
+        else:
+            ket_qua.append(
+                _tao_exam_unit(
+                    f"S:{khoa_id}",
+                    la_nhom=False,
+                    ma_cau_cha=None,
+                    cac_cau=[don_map[khoa_id]],
+                )
+            )
+    return ket_qua
 
 
 def _chuan_hoa_khoang(

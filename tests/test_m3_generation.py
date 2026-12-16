@@ -944,3 +944,420 @@ def test_routes_m3_xuat_ma_de_chu_khac_nhau_va_bat_loi(
     assert len(ma1) <= 30 and len(ma2) <= 30
     assert ma1 != ma2
     assert len(ma1.rsplit("_", 1)[-1]) == 4
+
+
+def _tao_y_con(
+    ma_cau: int,
+    ma_cha: int,
+    thu_tu_y: int,
+    *,
+    loai_cau: str = "ESSAY",
+    loai_nhom: str = "GROUP_ESSAY",
+    noi_dung_cha: str = "Đề dẫn chung",
+    chuong: int = 1,
+    bloom: int = 1,
+    clo: str = "CLO1",
+    so_lan_da_dung: int = 0,
+    trong_so: float | None = None,
+    lua_chon: dict[str, str] | None = None,
+    dap_an_dung: str = "",
+) -> dict[str, Any]:
+    dap_an: dict[str, Any] = {
+        "loai_cau": loai_cau,
+        "clo": clo,
+        "dap_an_dung": dap_an_dung or ("B" if loai_cau == "MCQ" else f"HD {ma_cau}"),
+    }
+    if loai_cau == "MCQ":
+        dap_an["lua_chon"] = lua_chon or {
+            "A": f"A{ma_cau}",
+            "B": f"B{ma_cau}",
+            "C": f"C{ma_cau}",
+            "D": f"D{ma_cau}",
+        }
+    if trong_so is not None:
+        dap_an["trong_so"] = trong_so
+    return {
+        "ma_cau_hoi": ma_cau,
+        "ma_mon_hoc": "DSA",
+        "ma_chuong": chuong,
+        "thu_tu_chuong": chuong,
+        "ten_chuong": f"Chương {chuong}",
+        "ma_muc_do": bloom,
+        "ten_muc_do": f"Mức {bloom}",
+        "clo": clo,
+        "loai_cau": loai_cau,
+        "noi_dung": f"Ý con {thu_tu_y} của nhóm {ma_cha}",
+        "dap_an": dap_an,
+        "so_lan_da_dung": so_lan_da_dung,
+        "ma_cau_cha": ma_cha,
+        "thu_tu_y": thu_tu_y,
+        "noi_dung_cha": noi_dung_cha,
+        "loai_nhom": loai_nhom,
+    }
+
+
+def test_gom_thanh_khoi_va_thong_ke_vector_dong_gop() -> None:
+    from core.exam_generation.models import ExamUnit, gom_thanh_khoi
+
+    ds = [
+        _tao_ung_vien(1)[0],
+        # Cố tình đảo thứ tự 3 trước 1 để kiểm tra sắp xếp theo thu_tu_y
+        _tao_y_con(103, 100, 3, chuong=2, bloom=3, clo="CLO2", so_lan_da_dung=4),
+        _tao_y_con(101, 100, 1, chuong=1, bloom=1, clo="CLO1", so_lan_da_dung=1),
+        _tao_y_con(102, 100, 2, chuong=2, bloom=2, clo="CLO2", so_lan_da_dung=2),
+    ]
+    khoi = gom_thanh_khoi(ds)
+    assert len(khoi) == 2
+    assert all(isinstance(k, ExamUnit) for k in khoi)
+
+    don = next(k for k in khoi if not k.la_nhom)
+    assert don.so_y == 1 and don.ma_cau_cha is None
+
+    nhom = next(k for k in khoi if k.la_nhom)
+    assert nhom.ma_cau_cha == 100
+    assert nhom.loai_nhom == "GROUP_ESSAY"
+    assert nhom.so_y == 3
+    assert [c["ma_cau_hoi"] for c in nhom.cac_cau] == [101, 102, 103]
+    assert nhom.dem_bloom == {1: 1, 2: 1, 3: 1}
+    assert nhom.dem_chuong == {1: 1, 2: 2}
+    assert nhom.dem_clo == {"CLO1": 1, "CLO2": 2}
+    assert nhom.dem_loai == {"ESSAY": 3}
+    assert nhom.so_lan_da_dung_max == 4
+
+
+def test_solver_khoi_nguyen_tu_da_chuong_bloom_clo_va_cat_tia_hi() -> None:
+    # Khối A (3 ý): Ch1/B1/CLO1, Ch2/B2/CLO2, Ch2/B3/CLO2
+    # Khối B (2 ý): cả 2 đều Ch2 -> nếu chọn kèm Khối A sẽ vượt trần Ch2 hi=2
+    # Câu đơn 50: Ch1/B2/CLO2 -> ghép với Khối A cho đúng 4 ý!
+    ung_vien = [
+        _tao_y_con(101, 100, 1, chuong=1, bloom=1, clo="CLO1"),
+        _tao_y_con(102, 100, 2, chuong=2, bloom=2, clo="CLO2"),
+        _tao_y_con(103, 100, 3, chuong=2, bloom=3, clo="CLO2"),
+        _tao_y_con(201, 200, 1, chuong=2, bloom=2, clo="CLO2"),
+        _tao_y_con(202, 200, 2, chuong=2, bloom=2, clo="CLO2"),
+        {
+            "ma_cau_hoi": 50,
+            "ma_mon_hoc": "DSA",
+            "ma_chuong": 1,
+            "thu_tu_chuong": 1,
+            "ten_chuong": "Chương 1",
+            "ma_muc_do": 2,
+            "ten_muc_do": "Mức 2",
+            "clo": "CLO2",
+            "loai_cau": "ESSAY",
+            "noi_dung": "Câu đơn bổ sung",
+            "dap_an": {"loai_cau": "ESSAY", "clo": "CLO2", "dap_an_dung": "HD"},
+            "so_lan_da_dung": 0,
+        },
+    ]
+    pt = PhuThuocSinhDe(
+        lay_ung_vien=lambda *_a, **_k: ung_vien,
+        lay_cap_xung_dot=lambda *_a, **_k: [],
+    )
+    ma_tran = MaTranDeThi(
+        ma_mon_hoc="DSA",
+        tieu_de="Đề kiểm tra khối",
+        tong_so_cau=4,
+        phan_bo_bloom={1: 1, 2: 2, 3: 1},
+        rang_buoc_chuong={1: (1, 2), 2: (1, 2)},
+        rang_buoc_clo={"CLO1": (1, 2), "CLO2": (2, 3)},
+        seed=42,
+    )
+    kq = sinh_de_tu_dong(ma_tran, phu_thuoc=pt)
+    assert kq.kha_thi is True
+    assert kq.tong_so_cau == 4
+    ids = {c.ma_cau_hoi for c in kq.de_goc}
+    assert ids == {101, 102, 103, 50}
+
+    # Bất khả thi khi kho chỉ có khối 3 ý mà ma trận yêu cầu 2 ý
+    kho_chi_3 = ung_vien[:3]
+    pt_3 = PhuThuocSinhDe(
+        lay_ung_vien=lambda *_a, **_k: kho_chi_3,
+        lay_cap_xung_dot=lambda *_a, **_k: [],
+    )
+    kq_fail = sinh_de_tu_dong(
+        MaTranDeThi(ma_mon_hoc="DSA", tieu_de="Đề 2 câu", tong_so_cau=2, seed=1),
+        phu_thuoc=pt_3,
+    )
+    assert kq_fail.kha_thi is False
+
+
+def test_solver_xung_dot_cap_khoi_va_bo_qua_xung_dot_noi_bo_cung_khoi() -> None:
+    ung_vien = [
+        _tao_y_con(101, 100, 1, chuong=1, bloom=1, clo="CLO1", so_lan_da_dung=0),
+        _tao_y_con(102, 100, 2, chuong=1, bloom=2, clo="CLO1", so_lan_da_dung=0),
+        _tao_y_con(201, 200, 1, chuong=2, bloom=1, clo="CLO2", so_lan_da_dung=0),
+        _tao_y_con(202, 200, 2, chuong=2, bloom=2, clo="CLO2", so_lan_da_dung=0),
+        _tao_y_con(301, 300, 1, chuong=3, bloom=1, clo="CLO3", so_lan_da_dung=5),
+        _tao_y_con(302, 300, 2, chuong=3, bloom=2, clo="CLO3", so_lan_da_dung=5),
+    ]
+    # (101, 102) cùng khối 100 -> KHÔNG được tính xung đột
+    # (102, 201) khác khối -> Khối 100 xung đột Khối 200 -> buộc ghép 100 + 300 (hoặc 200 + 300)
+    xung_dot = [
+        (101, 102, 0.88),
+        (102, 201, 0.85),
+    ]
+    pt = PhuThuocSinhDe(
+        lay_ung_vien=lambda *_a, **_k: ung_vien,
+        lay_cap_xung_dot=lambda *_a, **_k: xung_dot,
+    )
+    kq = sinh_de_tu_dong(
+        MaTranDeThi(ma_mon_hoc="DSA", tieu_de="Đề tránh trùng khối", tong_so_cau=4, seed=7),
+        phu_thuoc=pt,
+    )
+    assert kq.kha_thi is True
+    ids = {c.ma_cau_hoi for c in kq.de_goc}
+    assert len(ids) == 4
+    # Không được chọn đồng thời cả Khối 100 và Khối 200
+    assert not ({101, 102}.issubset(ids) and {201, 202}.issubset(ids))
+    # Phải giữ nguyên khối (chọn là chọn đủ cả 2 ý)
+    for cap in ({101, 102}, {201, 202}, {301, 302}):
+        giao = ids & cap
+        assert len(giao) in (0, 2)
+
+
+def test_phan_bo_diem_theo_trong_so_luon_khop_chinh_xac_10() -> None:
+    from core.exam_generation.variants import (
+        chuyen_sang_cau_trong_de,
+        phan_bo_diem_theo_trong_so,
+    )
+
+    for ds_ts in (
+        [1.5, 1.0, 0.5],
+        [1.0, 1.0, 1.0],
+        [1.0] * 7,
+        [0.5, 1.5, 2.0, 1.0, 0.5],
+    ):
+        diem = phan_bo_diem_theo_trong_so(ds_ts, 10.0)
+        assert len(diem) == len(ds_ts)
+        assert all(d >= 0.01 for d in diem)
+        assert round(sum(diem), 2) == 10.0
+
+    diem_15_10_05 = phan_bo_diem_theo_trong_so([1.5, 1.0, 0.5], 10.0)
+    assert diem_15_10_05[0] > diem_15_10_05[1] > diem_15_10_05[2]
+
+    ds_cau = [
+        _tao_y_con(101, 100, 1, trong_so=2.0, bloom=1),
+        _tao_y_con(102, 100, 2, trong_so=1.0, bloom=3),
+        _tao_y_con(103, 100, 3, trong_so=1.0, bloom=2),
+    ]
+    de_goc = chuyen_sang_cau_trong_de(ds_cau, "DSA", 10.0)
+    assert [c.ma_cau_hoi for c in de_goc] == [101, 102, 103]
+    assert [c.diem for c in de_goc] == [5.0, 2.5, 2.5]
+    assert round(sum(c.diem for c in de_goc), 2) == 10.0
+    assert all(c.ma_cau_cha == 100 and c.loai_nhom == "GROUP_ESSAY" for c in de_goc)
+
+
+def test_dao_ma_de_theo_khoi_giu_thu_tu_y_va_dao_abcd_group_mcq() -> None:
+    from core.exam_generation.variants import chuyen_sang_cau_trong_de
+
+    ds_cau = [
+        _tao_ung_vien(1)[0],  # câu đơn MCQ id=1
+        _tao_y_con(
+            201,
+            200,
+            1,
+            loai_cau="MCQ",
+            loai_nhom="GROUP_MCQ",
+            noi_dung_cha="Ngữ liệu cây BST",
+            lua_chon={"A": "Nut 3", "B": "Nut 8", "C": "Nut 10", "D": "Nut 1"},
+            dap_an_dung="B",
+        ),
+        _tao_y_con(
+            202,
+            200,
+            2,
+            loai_cau="MCQ",
+            loai_nhom="GROUP_MCQ",
+            noi_dung_cha="Ngữ liệu cây BST",
+            lua_chon={
+                "A": "Đúng với LNR",
+                "B": "Đúng với NLR",
+                "C": "Đúng với LRN",
+                "D": "Tất cả các phương án trên",
+            },
+            dap_an_dung="D",
+        ),
+        _tao_y_con(301, 300, 1, loai_cau="ESSAY", loai_nhom="GROUP_ESSAY", noi_dung_cha="Bài tự luận lớn"),
+        _tao_y_con(302, 300, 2, loai_cau="ESSAY", loai_nhom="GROUP_ESSAY", noi_dung_cha="Bài tự luận lớn"),
+        _tao_y_con(303, 300, 3, loai_cau="ESSAY", loai_nhom="GROUP_ESSAY", noi_dung_cha="Bài tự luận lớn"),
+        {
+            "ma_cau_hoi": 9,
+            "ma_mon_hoc": "DSA",
+            "ma_chuong": 1,
+            "thu_tu_chuong": 1,
+            "ten_chuong": "Chương 1",
+            "ma_muc_do": 2,
+            "ten_muc_do": "Mức 2",
+            "clo": "CLO2",
+            "loai_cau": "ESSAY",
+            "noi_dung": "Câu tự luận đơn",
+            "dap_an": {"loai_cau": "ESSAY", "clo": "CLO2", "dap_an_dung": "HD đơn"},
+            "so_lan_da_dung": 0,
+        },
+    ]
+
+    de_goc = chuyen_sang_cau_trong_de(ds_cau, "DSA", 10.0)
+    cac_ma = sinh_cac_ma_de(de_goc, so_ma_de=6, khoa_ngau_nhien=2026)
+    assert len(cac_ma) == 6
+
+    cac_lc_201: set[tuple[str, ...]] = set()
+    for bien_the in cac_ma:
+        ids = [c.ma_cau_hoi for c in bien_the.cac_cau]
+        assert round(sum(c.diem for c in bien_the.cac_cau), 2) == 10.0
+        assert [c.thu_tu for c in bien_the.cac_cau] == list(range(1, 8))
+        # MCQ trước, ESSAY sau
+        assert all(c.loai_cau == "MCQ" for c in bien_the.cac_cau[:3])
+        assert all(c.loai_cau == "ESSAY" for c in bien_the.cac_cau[3:])
+        # GROUP_MCQ (201, 202) luôn đứng liền kề đúng thứ tự
+        pos_201 = ids.index(201)
+        assert ids[pos_201 : pos_201 + 2] == [201, 202]
+        # GROUP_ESSAY (301, 302, 303) luôn đứng liền kề cố định thứ tự a, b, c
+        pos_301 = ids.index(301)
+        assert ids[pos_301 : pos_301 + 3] == [301, 302, 303]
+
+        c201 = bien_the.cac_cau[pos_201]
+        assert c201.lua_chon[c201.dap_an_dung] == "Nut 8"
+        assert bien_the.bang_dap_an[c201.thu_tu] == c201.dap_an_dung
+        cac_lc_201.add(tuple(c201.lua_chon[k] for k in ("A", "B", "C", "D")))
+
+        # Câu 202 có "Tất cả các phương án trên" -> khóa đảo A/B/C/D
+        c202 = bien_the.cac_cau[pos_201 + 1]
+        assert c202.dap_an_dung == "D"
+        assert c202.lua_chon["D"] == "Tất cả các phương án trên"
+
+    assert len(cac_lc_201) > 1
+
+
+def test_xuat_word_nhom_group_mcq_va_group_essay_va_routes_m3_tu_db() -> None:
+    ds_db = [
+        {
+            "thu_tu": 1,
+            "diem": 2.0,
+            "ma_cau_hoi": 1,
+            "ma_chuong": 1,
+            "thu_tu_chuong": 1,
+            "ten_chuong": "Chương 1",
+            "ma_muc_do": 1,
+            "ten_muc_do": "Nhận biết",
+            "clo": "CLO1",
+            "loai_cau": "MCQ",
+            "noi_dung": "Stack là cấu trúc gì?",
+            "dap_an": {
+                "loai_cau": "MCQ",
+                "lua_chon": {"A": "FIFO", "B": "LIFO", "C": "Tree", "D": "Graph"},
+                "dap_an_dung": "B",
+            },
+            "ma_cau_cha": None,
+            "thu_tu_y": None,
+            "noi_dung_cha": "",
+            "loai_nhom": "",
+        },
+        {
+            "thu_tu": 2,
+            "diem": 1.5,
+            "ma_cau_hoi": 201,
+            "ma_chuong": 2,
+            "thu_tu_chuong": 2,
+            "ten_chuong": "Chương 2",
+            "ma_muc_do": 1,
+            "ten_muc_do": "Nhận biết",
+            "clo": "CLO1",
+            "loai_cau": "MCQ",
+            "noi_dung": "Nút gốc của cây là giá trị nào?",
+            "dap_an": {
+                "loai_cau": "MCQ",
+                "lua_chon": {"A": "3", "B": "8", "C": "10", "D": "1"},
+                "dap_an_dung": "B",
+            },
+            "ma_cau_cha": 200,
+            "thu_tu_y": 1,
+            "noi_dung_cha": "Cho cây BST chèn lần lượt 8, 3, 10.",
+            "loai_nhom": "GROUP_MCQ",
+        },
+        {
+            "thu_tu": 3,
+            "diem": 1.5,
+            "ma_cau_hoi": 202,
+            "ma_chuong": 2,
+            "thu_tu_chuong": 2,
+            "ten_chuong": "Chương 2",
+            "ma_muc_do": 2,
+            "ten_muc_do": "Thông hiểu",
+            "clo": "CLO2",
+            "loai_cau": "MCQ",
+            "noi_dung": "Duyệt LNR cho dãy nào?",
+            "dap_an": {
+                "loai_cau": "MCQ",
+                "lua_chon": {"A": "3,8,10", "B": "8,3,10", "C": "10,8,3", "D": "3,10,8"},
+                "dap_an_dung": "A",
+            },
+            "ma_cau_cha": 200,
+            "thu_tu_y": 2,
+            "noi_dung_cha": "Cho cây BST chèn lần lượt 8, 3, 10.",
+            "loai_nhom": "GROUP_MCQ",
+        },
+        {
+            "thu_tu": 4,
+            "diem": 2.5,
+            "ma_cau_hoi": 301,
+            "ma_chuong": 3,
+            "thu_tu_chuong": 3,
+            "ten_chuong": "Chương 3",
+            "ma_muc_do": 3,
+            "ten_muc_do": "Vận dụng",
+            "clo": "CLO2",
+            "loai_cau": "ESSAY",
+            "noi_dung": "Mô phỏng thuật toán QuickSort.",
+            "dap_an": {"loai_cau": "ESSAY", "dap_an_dung": "Chọn chốt và phân hoạch."},
+            "ma_cau_cha": 300,
+            "thu_tu_y": 1,
+            "noi_dung_cha": "Cho mảng A = [5, 2, 9, 1]. Thực hiện các yêu cầu sau:",
+            "loai_nhom": "GROUP_ESSAY",
+        },
+        {
+            "thu_tu": 5,
+            "diem": 2.5,
+            "ma_cau_hoi": 302,
+            "ma_chuong": 3,
+            "thu_tu_chuong": 3,
+            "ten_chuong": "Chương 3",
+            "ma_muc_do": 4,
+            "ten_muc_do": "Vận dụng cao",
+            "clo": "CLO3",
+            "loai_cau": "ESSAY",
+            "noi_dung": "Đánh giá độ phức tạp xấu nhất.",
+            "dap_an": {"loai_cau": "ESSAY", "dap_an_dung": "O(n^2) khi mảng đã có thứ tự."},
+            "ma_cau_cha": 300,
+            "thu_tu_y": 2,
+            "noi_dung_cha": "Cho mảng A = [5, 2, 9, 1]. Thực hiện các yêu cầu sau:",
+            "loai_nhom": "GROUP_ESSAY",
+        },
+    ]
+
+    cac_cau = routes_m3._dung_cau_hoi_tu_db(ds_db, "DSA")
+    assert cac_cau[1].ma_cau_cha == 200 and cac_cau[1].loai_nhom == "GROUP_MCQ"
+    assert cac_cau[3].ma_cau_cha == 300 and cac_cau[3].loai_nhom == "GROUP_ESSAY"
+
+    de_bytes = exam_export.xuat_de_thi_docx(cac_cau, tieu_de="Đề nhiều ý", ma_mon_hoc="DSA", ma_de="101")
+    doc_de = Document(io.BytesIO(de_bytes))
+    text_de = "\n".join(p.text for p in doc_de.paragraphs)
+    assert "Dùng ngữ liệu sau cho các câu 2–3:" in text_de
+    assert "Cho cây BST chèn lần lượt 8, 3, 10." in text_de
+    assert "Câu 2 (1.5 điểm):" in text_de
+    assert "Câu 3 (1.5 điểm):" in text_de
+    assert "Câu 4 (5 điểm): Cho mảng A = [5, 2, 9, 1]. Thực hiện các yêu cầu sau:" in text_de
+    assert "a) (2.5 điểm) Mô phỏng thuật toán QuickSort." in text_de
+    assert "b) (2.5 điểm) Đánh giá độ phức tạp xấu nhất." in text_de
+
+    da_bytes = exam_export.xuat_dap_an_docx(cac_cau, tieu_de="Đề nhiều ý", ma_mon_hoc="DSA", ma_de="101")
+    doc_da = Document(io.BytesIO(da_bytes))
+    text_da = "\n".join(p.text for p in doc_da.paragraphs)
+    # Bảng đáp án MCQ phẳng 1..3
+    o_bang = [c.text.strip() for row in doc_da.tables[1].rows for c in row.cells]
+    assert "1" in o_bang and "2" in o_bang and "3" in o_bang
+    # Hướng dẫn chấm tự luận khớp Câu 4 -> a), b)
+    assert "Câu 4 (5 điểm):" in text_da
+    assert "a) (2.5 điểm): Chọn chốt và phân hoạch." in text_da
+    assert "b) (2.5 điểm): O(n^2) khi mảng đã có thứ tự." in text_da
+

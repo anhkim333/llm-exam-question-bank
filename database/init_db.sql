@@ -28,6 +28,8 @@ CREATE TABLE cau_hoi (
     ma_bam          CHAR(64)     NOT NULL,
     vector_noi_dung vector(768),
     ten_model       VARCHAR(100),
+    ma_cau_cha      BIGINT       REFERENCES cau_hoi(ma_cau_hoi) ON DELETE CASCADE,
+    thu_tu_y        SMALLINT,
     ngay_tao        TIMESTAMPTZ  NOT NULL DEFAULT now(),
     trang_thai      BOOLEAN      NOT NULL DEFAULT TRUE
 );
@@ -61,6 +63,10 @@ CREATE UNIQUE INDEX uq_cau_hoi_ma_bam
 
 CREATE INDEX idx_cau_hoi_vector
     ON cau_hoi USING hnsw (vector_noi_dung vector_cosine_ops);
+
+CREATE INDEX IF NOT EXISTS idx_cau_hoi_cha
+    ON cau_hoi (ma_cau_cha)
+    WHERE ma_cau_cha IS NOT NULL;
 
 CREATE TABLE lich_su_kiem_tra_trung (
     ma_lich_su         BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
