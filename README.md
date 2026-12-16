@@ -6,9 +6,9 @@ Hệ thống quản lý ngân hàng câu hỏi thi thông minh: phát hiện câ
 
 | Module | Chức năng chính | Giao diện sử dụng |
 | --- | --- | --- |
-| 1. Nhập liệu & kiểm tra trùng (STS) | Nhập từng câu (MCQ 4 phương án / Tự luận) hoặc import `.xlsx`, `.docx`; kiểm tra 2 tầng SHA-256 Hash → Cosine trên pgvector; cảnh báo bẫy phủ định, cặp đối lập, số liệu và lệch đáp án MCQ | Web, API |
-| 2. Tìm kiếm liên quan (STR) | Tra cứu ngữ nghĩa trên một hoặc tất cả học phần; lọc cứng Chương/Loại câu; xếp hạng tinh theo độ tương đồng, Bloom và CLO | Web, API |
-| 3. Sinh đề thi tự động | Chọn câu theo ma trận (Bloom, nhiều chương, CLO, loại câu), tránh trùng ý trong đề, loại trừ N đề gần nhất, đảo nhiều mã đề, xuất Word biểu mẫu UNETI hoặc gói ZIP | Web, API |
+| 1. Nhập liệu & kiểm tra trùng (STS) | Nhập từng câu (MCQ 4 phương án / Tự luận) hoặc import `.xlsx` (hỗ trợ cả câu nhiều ý `GROUP_ESSAY`/`GROUP_MCQ`), `.docx`; kiểm tra 2 tầng SHA-256 Hash → Cosine trên pgvector; cảnh báo bẫy phủ định, cặp đối lập, số liệu và lệch đáp án MCQ | Web, API |
+| 2. Tìm kiếm liên quan (STR) | Tra cứu ngữ nghĩa trong học phần đang chọn trên Web (API hỗ trợ lọc theo học phần hoặc toàn bộ); lọc cứng Chương/Loại câu; xếp hạng tinh theo độ tương đồng, Bloom và CLO | Web, API |
+| 3. Sinh đề thi tự động | Chọn câu theo ma trận (Bloom, nhiều chương, CLO, loại câu; hỗ trợ khối nguyên tử cho câu nhiều ý), tránh trùng ý trong đề, loại trừ N đề gần nhất, đảo nhiều mã đề, xuất Word biểu mẫu UNETI hoặc gói ZIP | Web, API |
 
 ## Yêu cầu môi trường
 
@@ -101,13 +101,13 @@ CSDL khởi tạo mới chỉ nạp sẵn 4 mức Bloom, chưa có học phần 
    ```
 2. Mở giao diện Web, chọn học phần `DSA` ở thanh trên cùng.
 3. Vào **1. Nhập câu hỏi** → tab **Nhập từ Excel / Word**, chọn file [`data/kho_cau_hoi.xlsx`](data/kho_cau_hoi.xlsx).
-4. Bấm **Đọc & kiểm tra trùng**, rà soát bảng xem trước rồi bấm **Lưu các câu đã chọn** *(web tích sẵn các câu nhãn **Mới**; muốn nạp đủ cả 94 câu thì tích thêm các dòng còn lại)*.
+4. Bấm **Đọc & kiểm tra trùng**, rà soát bảng xem trước rồi bấm **Lưu các câu đã chọn** *(khi DB trống, các câu hợp lệ ban đầu đều nhận nhãn **Mới**, đồng thời hệ thống đã lọc trùng chéo nội bộ ngay trong file xem trước)*.
 
 File mẫu gồm **94 câu** (69 trắc nghiệm, 25 tự luận) thuộc 7 chương.
 
 ## Kiểm thử (Offline)
 
-Bộ test dùng Dependency Injection nên không cần bật Docker hay nạp mô hình AI:
+Bộ test dùng Dependency Injection nên không cần bật Docker hay nạp mô hình AI (hiện có **97 passed**):
 
 ```bash
 python -m pytest tests/ -q
@@ -128,8 +128,16 @@ pre-commit run --all-files
 | `Thiếu biến môi trường DB_PASSWORD` | Tạo file `.env` ở thư mục gốc và chạy lệnh từ thư mục gốc |
 | API trả mã `503` | PostgreSQL chưa chạy; kiểm tra `docker compose ps` |
 | Cổng `5432` đã bị chiếm | Đổi `DB_PORT` trong `.env` (ví dụ `5433`), rồi chạy lại `docker compose up -d` |
-| Đổi mật khẩu trong `.env` nhưng không kết nối được | Mật khẩu chỉ áp dụng khi tạo volume lần đầu; chạy lệnh tạo lại bên dưới |
+| Đổi `DB_NAME`, `DB_USER` hoặc `DB_PASSWORD` trong `.env` nhưng không kết nối được | Các biến này chỉ áp dụng khi tạo volume PostgreSQL lần đầu; chạy lệnh tạo lại bên dưới |
 | Web báo `Chưa kết nối API` | Kiểm tra `uvicorn` đang chạy ở cổng `8000` |
+
+Nâng cấp CSDL cũ để hỗ trợ câu hỏi nhiều ý (**không mất dữ liệu cũ**):
+
+```cmd
+docker exec -i sqb_postgres psql -U sqb_user -d smart_question_bank < database\migrate_multi_part.sql
+```
+
+*(Trên PowerShell, dùng: `Get-Content database\migrate_multi_part.sql -Raw | docker exec -i sqb_postgres psql -U sqb_user -d smart_question_bank`)*
 
 Tạo lại CSDL sạch từ đầu (**xóa toàn bộ dữ liệu cũ**):
 

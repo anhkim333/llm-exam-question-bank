@@ -26,7 +26,7 @@ flowchart LR
 | --- | --- | --- |
 | Giao diện | [`frontend/`](../frontend/) | Giao diện tối giản, cỡ chữ 15px, tách gọn 4 module JS (`js/api.js`, `js/m1.js`, `js/m2.js`, `js/m3.js`) phục vụ đủ cả 3 chức năng; gọi API tại `http://127.0.0.1:8000` |
 | Xử lý | [`api/`](../api/), [`core/`](../core/) | `api/` kiểm tra hợp đồng dữ liệu (Pydantic) và trả HTTP/file; `core/` chứa toàn bộ thuật toán nghiệp vụ |
-| Dữ liệu | [`database/`](../database/) | Lược đồ 7 bảng, 4 chỉ mục và dữ liệu 4 mức Bloom khởi tạo |
+| Dữ liệu | [`database/`](../database/) | Lược đồ 7 bảng, 5 chỉ mục và dữ liệu 4 mức Bloom khởi tạo |
 
 Lý do tách `api/` khỏi `core/`: toàn bộ thuật toán lõi chạy và kiểm thử trực tiếp được mà không cần khởi động máy chủ HTTP hay PostgreSQL.
 
@@ -36,19 +36,23 @@ Lý do tách `api/` khỏi `core/`: toàn bộ thuật toán lõi chạy và ki�
 
 ```mermaid
 flowchart LR
-    A[Câu mới] --> B[Làm sạch & SHA-256]
-    B -->|Trùng Hash| C[TRUNG]
-    B -->|Chưa trùng| D[Vector 768D & pgvector]
-    D -->|"< 0.65"| E[MOI]
-    D -->|"0.65 - 0.85"| F[NGHI_TRUNG]
-    D -->|">= 0.85"| G{Dính bẫy?}
-    G -->|Có| F
-    G -->|Không| C
+    A[Câu hỏi mới] --> B["clean_question<br/>+ SHA-256"]
+    B --> C{Trùng hash?}
+    C -->|Có| D{Lệch đáp án<br/>MCQ?}
+    D -->|Có| D1["NGHI_TRUNG<br/>(HASH_RULE)"]
+    D -->|Không| D2["TRUNG<br/>(HASH)"]
+    C -->|Không| E["Vector 768d<br/>+ Top-k cosine"]
+    E --> G{Cosine}
+    G -->|">= 0.85"| K{Dính luật<br/>hậu kiểm?}
+    G -->|"0.65..0.85"| I[NGHI_TRUNG]
+    G -->|"< 0.65"| J[MOI]
+    K -->|Có| L[Hạ NGHI_TRUNG]
+    K -->|Không| M[Giữ TRUNG]
 ```
 
-Hai ngưỡng `0.85` và `0.65` là giá trị mặc định trong `sts.py`. Cosine không phải xác suất trùng; trường `phan_tram_tuong_dong` chỉ là giá trị cosine nhân 100 để tiện hiển thị.
+Hai ngưỡng `0.85` và `0.65` là giá trị mặc định trong `sts.py`. Với ý con của câu hỏi nhiều ý (`ma_cau_cha IS NOT NULL`), hệ thống ghép ngữ cảnh `[Nội dung Cha] + "\n" + [Nội dung Con]` lúc tính mã băm và mã hóa vector (vẫn lưu nguyên văn riêng từng dòng trong CSDL). Cosine không phải xác suất trùng; trường `phan_tram_tuong_dong` chỉ là giá trị cosine nhân 100 để tiện hiển thị.
 
-Ví dụ yêu cầu gửi tới `POST /api/cau-hoi/kiem-tra-trung`:
+Ví dụ yêu cầu gửi tới `POST /api/cau-hoi/kiem-tra-trung` (mặc định `top_k=10`, `ghi_log=true`):
 
 ```json
 {
@@ -79,7 +83,7 @@ Score = 0.70 × Sim_STS + 0.15 × Match_Bloom + 0.15 × Match_CLO
 | Chỉ chọn CLO | `(0.70 × Sim + 0.15 × Match_CLO) / 0.85` |
 | Chọn cả hai | `0.70 × Sim + 0.15 × Match_Bloom + 0.15 × Match_CLO` |
 
-Nhãn mức độ liên quan: `>= 0.75` là `RAT_LIEN_QUAN`, `>= 0.50` là `LIEN_QUAN`, còn lại là `IT_LIEN_QUAN`.
+Nhãn mức độ liên quan: `>= 0.75` là `RAT_LIEN_QUAN`, `>= 0.50` là `LIEN_QUAN`, còn lại là `IT_LIEN_QUAN`. Trên giao diện Web M2, hệ thống luôn lọc theo học phần đang chọn (đã bỏ ô *"Tìm trên tất cả học phần"* để tránh nhiễu liên môn); API vẫn giữ `ma_mon_hoc` tùy chọn.
 
 ```json
 {
@@ -116,6 +120,7 @@ sequenceDiagram
 * Thứ tự ưu tiên chọn câu: `so_lan_da_dung` thấp nhất → ít xung đột cosine nhất → ngẫu nhiên theo `seed`.
 * Giới hạn tối đa `50.000` bước duyệt để tránh treo tiến trình.
 * Ngưỡng tránh trùng ý trong cùng một đề mặc định là `0.70` (độc lập với hai ngưỡng `0.65` / `0.85` của STS).
+* **Câu hỏi nhiều ý (`GROUP_ESSAY` / `GROUP_MCQ`):** Câu đơn và cụm Cha–Con được gom thành các khối nguyên tử (`ExamUnit`). Ma trận đề đếm theo đơn vị ý con; xung đột cosine được nâng lên cấp khối; chia điểm theo trọng số (hoặc chia đều) luôn đảm bảo tổng điểm toàn đề chính xác `10.00`; khi đảo mã đề chỉ đảo vị trí giữa các khối (giữ nguyên thứ tự ý con trong nhóm và vẫn đảo A/B/C/D của từng câu `GROUP_MCQ`).
 * Trên giao diện Web, thang điểm cố định mặc định là `10` và `seed` do hệ thống tự sinh ngầm để tối giản thao tác cho giảng viên; API vẫn hỗ trợ truyền tùy chỉnh `tong_diem` và `seed`.
 
 Ví dụ ma trận 20 câu:
@@ -231,7 +236,7 @@ flowchart LR
 | `mon_hoc` | `ma_mon_hoc` (PK), `ten_mon_hoc`, `mo_ta` |
 | `chuong` | `ma_chuong` (PK, tự tăng), `ma_mon_hoc` (FK), `ten_chuong`, `thu_tu` |
 | `muc_do_bloom` | `ma_muc_do` (PK), `ten_muc_do`, `mo_ta` |
-| `cau_hoi` | `ma_cau_hoi` (PK, tự tăng), `ma_chuong` (FK), `ma_muc_do` (FK), `noi_dung`, `dap_an` (`JSONB`), `ma_bam` (`CHAR(64)`), `vector_noi_dung` (`vector(768)`), `ten_model`, `ngay_tao`, `trang_thai` |
+| `cau_hoi` | `ma_cau_hoi` (PK, tự tăng), `ma_chuong` (FK), `ma_muc_do` (FK), `ma_cau_cha` (FK tự tham chiếu `ON DELETE CASCADE`, `NULL` với câu đơn/Cha), `thu_tu_y` (`SMALLINT`), `noi_dung`, `dap_an` (`JSONB`), `ma_bam` (`CHAR(64)`), `vector_noi_dung` (`vector(768)`), `ten_model`, `ngay_tao`, `trang_thai` |
 | `de_thi` | `ma_de_thi` (PK), `ma_mon_hoc` (FK), `tieu_de`, `thoi_gian_lam_bai`, `tong_so_cau`, `ngay_tao` |
 | `chi_tiet_de_thi` | `ma_de_thi` (FK, `ON DELETE CASCADE`), `ma_cau_hoi` (FK), `thu_tu`, `diem` (`NUMERIC(5,2)`); PK `(ma_de_thi, ma_cau_hoi)` |
 | `lich_su_kiem_tra_trung` | `ma_lich_su` (PK), `ma_cau_hoi_goc` (FK, có thể trống), `noi_dung_kiem_tra`, `ma_cau_hoi_trung` (FK), `diem_tuong_dong`, `thuat_toan_su_dung`, `ngay_kiem_tra` |
@@ -242,6 +247,7 @@ flowchart LR
 | `idx_de_thi_mon_ngay` | `de_thi(ma_mon_hoc, ngay_tao DESC)` | Truy vấn nhanh N đề gần nhất |
 | `uq_cau_hoi_ma_bam` | `cau_hoi(ma_chuong, ma_bam) WHERE trang_thai = TRUE` | Chặn trùng mã băm trong cùng một chương |
 | `idx_cau_hoi_vector` | HNSW trên `vector_noi_dung (vector_cosine_ops)` | Tìm láng giềng gần nhất theo cosine |
+| `idx_cau_hoi_cha` | `cau_hoi(ma_cau_cha) WHERE ma_cau_cha IS NOT NULL` | Truy vấn nhanh các ý con thuộc cùng câu hỏi nhiều ý |
 
 `loai_cau`, `clo`, `muc_do_van_dung`, `lua_chon` và `dap_an_dung` được lưu thống nhất trong cột `cau_hoi.dap_an` (`JSONB`):
 
@@ -265,11 +271,11 @@ Tổng cộng **16 endpoints** (chi tiết schema xem tại Swagger `/docs` ho�
 | 2 | GET | `/api/tong-quan` | Tổng số câu hỏi, số học phần | | 200 |
 | 3 | GET | `/api/danh-muc` | Danh sách học phần, chương, Bloom | `ma_mon_hoc` | 200 |
 | 4 | POST | `/api/mon-hoc` | Thêm học phần mới | `ma_mon_hoc`, `ten_mon_hoc`, `mo_ta` | 201 |
-| 5 | POST | `/api/cau-hoi/kiem-tra-trung` | Kiểm tra trùng lặp STS | `noi_dung`, `ma_mon_hoc`, `top_k`, `ghi_log`, `dap_an_dung_noi_dung` | 200 |
-| 6 | POST | `/api/cau-hoi` | Lưu một câu hỏi | `noi_dung`, `chuong`, `bloom`, `loai_cau`, `lua_chon`, `dap_an` | 201 |
+| 5 | POST | `/api/cau-hoi/kiem-tra-trung` | Kiểm tra trùng lặp STS | `noi_dung`, `ma_mon_hoc`, `top_k` (=10), `ghi_log` (=true), `dap_an_dung_noi_dung` | 200 |
+| 6 | POST | `/api/cau-hoi` | Lưu một câu hỏi | `ma_mon_hoc`, `noi_dung`, `chuong`, `bloom`, `loai_cau`, `lua_chon`, `dap_an` | 201 *(kèm `TRUNG_HASH` nếu đã tồn tại)* |
 | 7 | POST | `/api/cau-hoi/import/xem-truoc` | Đọc file & quét trùng STS | multipart: `file`, `ma_mon_hoc`, `kiem_tra_sts` | 200 |
-| 8 | POST | `/api/cau-hoi/import/luu` | Lưu danh sách câu đã duyệt | `danh_sach`, `chuong_mac_dinh`, `bloom_mac_dinh`, `clo_mac_dinh` | 200 |
-| 9 | POST | `/api/tim-kiem` | Tìm kiếm liên quan STR | `noi_dung`, `top_k`, `ma_chuong`, `bloom`, `clo`, `loai_cau` | 200 |
+| 8 | POST | `/api/cau-hoi/import/luu` | Lưu danh sách câu đã duyệt | `ma_mon_hoc`, `danh_sach`, `chuong_mac_dinh`, `bloom_mac_dinh`, `clo_mac_dinh` | 200 |
+| 9 | POST | `/api/tim-kiem` | Tìm kiếm liên quan STR | `noi_dung`, `ma_mon_hoc`, `top_k`, `ma_chuong`, `bloom`, `clo`, `loai_cau` | 200 |
 | 10 | POST | `/api/de-thi/sinh-thu` | Sinh đề xem trước (không lưu) | ma trận đề ở mục 2.3 | 200 |
 | 11 | POST | `/api/de-thi` | Chốt lưu đề thi | `tieu_de`, `ma_mon_hoc`, `chi_tiet` | 201 |
 | 12 | GET | `/api/de-thi` | Danh sách đề đã lưu | `ma_mon_hoc`, `limit` | 200 |
@@ -280,19 +286,20 @@ Tổng cộng **16 endpoints** (chi tiết schema xem tại Swagger `/docs` ho�
 
 Phân bố file: endpoint 1 ở [`main.py`](../api/main.py), 2–8 ở [`routes_m1.py`](../api/routes_m1.py), 9 ở [`routes_m2.py`](../api/routes_m2.py), 10–16 ở [`routes_m3.py`](../api/routes_m3.py).
 
-Mã lỗi HTTP thường gặp: `400` (sai quy tắc nghiệp vụ), `404` (không tìm thấy đề), `409` (trùng mã đề), `413` (file > 15 MB), `422` (sai kiểu dữ liệu hoặc > 1.000 câu/lần), `503` (mất kết nối PostgreSQL).
+Mã lỗi HTTP thường gặp: `400` (trùng mã học phần hoặc sai quy tắc nghiệp vụ), `404` (không tìm thấy đề), `409` (trùng mã đề), `413` (file > 15 MB), `422` (sai kiểu dữ liệu hoặc > 1.000 câu/lần), `503` (mất kết nối PostgreSQL).
 
 ## 6. Kiểm thử offline
 
 Các hàm điều phối nhận phụ thuộc qua tham số `phu_thuoc` (Dependency Injection), giúp thay thế DB và mô hình AI bằng hàm giả khi chạy unit test:
 
-| File | Số hàm test | Phạm vi kiểm tra |
-| --- | --- | --- |
-| [`test_m1_sts.py`](../tests/test_m1_sts.py) | 6 | Làm sạch, luật bắt bẫy, tách hash MCQ, đọc Excel & Word |
-| [`test_m2_str.py`](../tests/test_m2_str.py) | 4 | Công thức trọng số động, xếp hạng, tham số sai, kiểm tra không trùng route API |
-| [`test_m3_generation.py`](../tests/test_m3_generation.py) | 7 | Kiểm tra ma trận, pre-check, chọn câu tránh xung đột, chia điểm tròn 10, bảo vệ phương án cố định, xuất `.docx`/`.zip` và API |
+| File | Phạm vi kiểm tra |
+| --- | --- |
+| [`test_m1_sts.py`](../tests/test_m1_sts.py) | Làm sạch, luật bắt bẫy, nhánh `HASH_RULE`, tách hash MCQ, ngữ cảnh Cha–Con, đọc Excel (gồm `MaNhom`/`ThuTuY`) & Word |
+| [`test_m1_db_api.py`](../tests/test_m1_db_api.py) | Truy vấn DB (lọc dòng Cha, `LEFT JOIN` Cha–Con), API M1, CORS `expose_headers` và lỗi hệ thống |
+| [`test_m2_str.py`](../tests/test_m2_str.py) | Công thức trọng số động, xếp hạng, tham số sai, kiểm tra không trùng route API |
+| [`test_m3_generation.py`](../tests/test_m3_generation.py) | Kiểm tra ma trận, pre-check, gom khối `ExamUnit`, chọn câu tránh xung đột cấp khối, chia điểm trọng số tròn 10.00, đảo mã đề, xuất `.docx`/`.zip` và API |
 
-Do sử dụng tham số hóa test (`parametrize`), tổng số ca kiểm thử `pytest` thực thi là **26 passed**. File [`.pre-commit-config.yaml`](../.pre-commit-config.yaml) cấu hình chạy tự động 3 bước: `ruff --fix`, `mypy` và `pytest`.
+Tổng số ca kiểm thử `pytest` offline thực thi hiện tại là **97 passed**. File [`.pre-commit-config.yaml`](../.pre-commit-config.yaml) cấu hình chạy tự động 3 bước: `ruff --fix`, `mypy` và `pytest`.
 
 ## 7. Giới hạn hiện tại
 
@@ -307,5 +314,8 @@ Do sử dụng tham số hóa test (`parametrize`), tổng số ca kiểm thử 
 Các tính năng sau **chưa triển khai** trong phiên bản hiện tại:
 
 * So sánh độ tương đồng đa phương thức cho câu hỏi có hình vẽ/sơ đồ (kết hợp embedding văn bản và embedding ảnh).
+* Giao diện Web và bộ đọc file Word (`.docx`) cho câu hỏi nhiều ý `GROUP_ESSAY` / `GROUP_MCQ` (tầng CSDL, Excel, Solver và xuất `.docx` đã hoàn thiện).
+* Phân quyền vai trò (Giảng viên ra đề, Trưởng bộ môn duyệt đề, Quản trị viên).
+=======
 * Hỗ trợ câu tự luận nhiều ý cha–con thuộc nhiều chương khác nhau (bổ sung bảng nối `cau_hoi_chuong` hoặc khóa đệ quy `ma_cau_cha`).
 * Phân quyền vai trò (Giảng viên ra đề, Trưởng bộ môn duyệt đề, Quản trị viên).
