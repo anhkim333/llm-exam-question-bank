@@ -326,3 +326,51 @@ def test_routes_m1_post_cau_hoi_giu_status_201() -> None:
     assert getattr(route, "status_code", None) == 201
 
 
+def test_main_cors_expose_content_disposition_va_giu_cors_khi_loi(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from fastapi.testclient import TestClient
+
+    from api import main as main_mod
+    from api import routes_m1
+
+    # Không dùng context manager để không kích hoạt lifespan nạp model AI offline
+    client = TestClient(main_mod.app, raise_server_exceptions=False)
+    origin = {"Origin": "http://localhost:5500"}
+
+    r_health = client.get("/api/health", headers=origin)
+    assert r_health.status_code == 200
+    assert r_health.headers.get("access-control-allow-origin") == "*"
+    exposed = r_health.headers.get("access-control-expose-headers", "")
+    assert "content-disposition" in exposed.lower()
+
+    def _loi_op() -> Any:
+        raise psycopg2.OperationalError("connection refused")
+
+    monkeypatch.setattr(routes_m1.db, "get_overview", _loi_op)
+    r_503 = client.get("/api/tong-quan", headers=origin)
+    assert r_503.status_code == 503
+    assert r_503.headers.get("access-control-allow-origin") == "*"
+    assert "PostgreSQL" in r_503.json()["detail"]
+
+    def _loi_iface() -> Any:
+        raise psycopg2.InterfaceError("connection already closed")
+
+    monkeypatch.setattr(routes_m1.db, "get_overview", _loi_iface)
+    r_503_if = client.get("/api/tong-quan", headers=origin)
+    assert r_503_if.status_code == 503
+    assert r_503_if.headers.get("access-control-allow-origin") == "*"
+
+    def _loi_runtime() -> Any:
+        raise RuntimeError("secret internal failure")
+
+    monkeypatch.setattr(routes_m1.db, "get_overview", _loi_runtime)
+    r_500 = client.get("/api/tong-quan", headers=origin)
+    assert r_500.status_code == 500
+    assert r_500.headers.get("access-control-allow-origin") == "*"
+    detail_500 = r_500.json()["detail"]
+    assert isinstance(detail_500, str) and detail_500
+    assert "secret internal failure" not in detail_500
+
+
+

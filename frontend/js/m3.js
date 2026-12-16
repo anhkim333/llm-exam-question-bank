@@ -8,6 +8,10 @@
   let currentSaved = null;   // Chi tiết đề đã lưu từ GET /de-thi/{ma}
   let activeVariant = 'goc'; // 'goc' hoặc mã đề '101', '102'...
   let showAnswers = false;
+  let draftSaved = false;
+  let previewBusy = false;
+  let lastCourse = '';
+  let savedReqId = 0;
 
   function renderEmptyPreview() {
     $('e-meta').textContent = 'Chưa sinh đề';
@@ -16,6 +20,14 @@
         <p>Thiết lập số câu, mức Bloom và ràng buộc bên trái, sau đó bấm <b>Sinh đề xem trước</b>.</p>
         <p class="muted">Hệ thống tự ưu tiên câu ít sử dụng, tránh hai câu trùng ý trong cùng đề và xuất file Word chuẩn biểu mẫu UNETI.</p>
       </div>`;
+  }
+
+  function resetExamPreview() {
+    currentDraft = null;
+    currentSaved = null;
+    activeVariant = 'goc';
+    draftSaved = false;
+    renderEmptyPreview();
   }
 
   function updateBloomSum() {
@@ -34,19 +46,31 @@
     }
   }
 
-  function renderChapterConstraints() {
+  function renderChapterConstraints(preserveInputs = false) {
     const box = $('e-chapter-limits');
+    const prevVals = new Map();
+    if (preserveInputs) {
+      box.querySelectorAll('.limit-row').forEach((row) => {
+        prevVals.set(row.dataset.chap, {
+          min: row.querySelector('.lim-min')?.value || '',
+          max: row.querySelector('.lim-max')?.value || '',
+        });
+      });
+    }
     const chaps = state.chapters.filter((c) => c.ma_mon_hoc === state.selectedCourse);
     if (!chaps.length) {
       box.innerHTML = '<p class="muted">Học phần này chưa có chương nào trong kho.</p>';
       return;
     }
-    box.innerHTML = chaps.map((c) => `
-      <div class="limit-row" data-chap="${c.ma_chuong}">
+    box.innerHTML = chaps.map((c) => {
+      const prev = prevVals.get(String(c.ma_chuong)) || { min: '', max: '' };
+      return `
+      <div class="limit-row" data-chap="${esc(c.ma_chuong)}">
         <span class="limit-label">${esc(c.ten_chuong)}</span>
-        <input class="ctrl ctrl-sm lim-min" type="number" min="0" placeholder="Min" />
-        <input class="ctrl ctrl-sm lim-max" type="number" min="0" placeholder="Max" />
-      </div>`).join('');
+        <input class="ctrl ctrl-sm lim-min" type="number" min="0" placeholder="Min" value="${esc(prev.min)}" />
+        <input class="ctrl ctrl-sm lim-max" type="number" min="0" placeholder="Max" value="${esc(prev.max)}" />
+      </div>`;
+    }).join('');
   }
 
   function renderCloConstraints() {
@@ -123,13 +147,13 @@
       const cloCount = Object.keys(tk.clo || {}).filter((k) => k !== 'CHUA_GAN_CLO').length;
       statsHtml = `
         <div class="stats-strip">
-          <div>Ứng viên hợp lệ: <b>${src.so_ung_vien_hop_le}</b> · Cặp xung đột đã né: <b>${src.so_cap_xung_dot}</b> · Max cosine trong đề: <b>${maxSim}</b> (&le; ${src.nguong_tuong_dong_toi_da})</div>
+          <div>Ứng viên hợp lệ: <b>${esc(src.so_ung_vien_hop_le)}</b> · Cặp xung đột đã né: <b>${esc(src.so_cap_xung_dot)}</b> · Max cosine trong đề: <b>${esc(maxSim)}</b> (&le; ${esc(src.nguong_tuong_dong_toi_da)})</div>
           <div class="muted">Phủ chuẩn: ${esc(bloomTxt || '—')} · ${chCount} chương · ${cloCount} CLO</div>
         </div>`;
     } else {
       statsHtml = `
         <div class="stats-strip">
-          <div><b>${esc(src.tieu_de)}</b> (${esc(src.ma_mon_hoc)}) · ${src.tong_so_cau} câu · ${src.thoi_gian_lam_bai} phút</div>
+          <div><b>${esc(src.tieu_de)}</b> (${esc(src.ma_mon_hoc)}) · ${esc(src.tong_so_cau)} câu · ${esc(src.thoi_gian_lam_bai)} phút</div>
         </div>`;
     }
 
@@ -155,7 +179,7 @@
       return `
         <div class="exam-q">
           <div class="row-between wrap">
-            <b>Câu ${q.thu_tu || i + 1} (${Number(q.diem || 0)} điểm)</b>
+            <b>Câu ${esc(q.thu_tu || i + 1)} (${Number(q.diem || 0)} điểm)</b>
             <span class="muted small-text">${esc(meta)}</span>
           </div>
           <p class="item-text">${esc(q.noi_dung)}</p>
@@ -163,31 +187,39 @@
         </div>`;
     }).join('');
 
+    const isEmptyQuestions = !questions.length;
+    const sheetHtml = isEmptyQuestions
+      ? '<div class="empty-box">Đề thi này chưa có câu hỏi nào để xem trước hoặc xuất file.</div>'
+      : `<div class="exam-sheet">${qListHtml}</div>`;
+
     const saveBtn = !isSaved
-      ? '<button id="btn-save-exam" class="btn btn-primary" type="button">Lưu đề vào kho</button>'
+      ? `<button id="btn-save-exam" class="btn btn-primary" type="button" ${draftSaved || isEmptyQuestions ? 'disabled' : ''}>${draftSaved ? 'Đã lưu' : 'Lưu đề vào kho'}</button>`
       : '';
 
+    const expDis = isEmptyQuestions ? 'disabled' : '';
     box.innerHTML = `
       ${statsHtml}
       <div class="row-between wrap">
         <div class="btn-group" id="var-switcher">${varBtns}</div>
         <label class="check-row"><input id="chk-show-ans" type="checkbox" ${showAnswers ? 'checked' : ''} /> <span>Hiện đáp án</span></label>
       </div>
-      <div class="exam-sheet">${qListHtml}</div>
+      ${sheetHtml}
       <div class="actions wrap">
         ${saveBtn}
         <div class="actions-right wrap">
-          <button class="btn btn-outline" type="button" data-exp="de">Tải Đề (.docx)</button>
-          <button class="btn btn-outline" type="button" data-exp="dap_an">Tải Đáp án (.docx)</button>
-          <button class="btn btn-outline" type="button" data-exp="zip">Tải bộ mã đề (.zip)</button>
+          <button class="btn btn-outline" type="button" data-exp="de" ${expDis}>Tải Đề (.docx)</button>
+          <button class="btn btn-outline" type="button" data-exp="dap_an" ${expDis}>Tải Đáp án (.docx)</button>
+          <button class="btn btn-outline" type="button" data-exp="zip" ${expDis}>Tải bộ mã đề (.zip)</button>
         </div>
       </div>`;
   }
 
   async function handleGenerate(e) {
     e.preventDefault();
-    if (!state.selectedCourse) return toast('Hãy chọn học phần trước.', 'err');
+    if (previewBusy) return;
+    if (!state.selectedCourse) return toast('Hãy chọn một học phần trước.', 'err');
 
+    const targetCourse = state.selectedCourse;
     const phan_bo_bloom = {};
     [1, 2, 3, 4].forEach((b) => {
       const v = Number($(`e-b${b}`).value) || 0;
@@ -195,7 +227,7 @@
     });
 
     const payload = {
-      ma_mon_hoc: state.selectedCourse,
+      ma_mon_hoc: targetCourse,
       tieu_de: $('e-title').value.trim(),
       tong_so_cau: Number($('e-total').value),
       thoi_gian_lam_bai: Number($('e-minutes').value),
@@ -211,47 +243,70 @@
     };
 
     const btn = $('btn-gen-exam');
+    previewBusy = true;
     setBusy(btn, true, 'Đang sinh đề...');
     try {
-      currentDraft = await api('/api/de-thi/sinh-thu', { method: 'POST', body: JSON.stringify(payload) });
+      const draft = await api('/api/de-thi/sinh-thu', { method: 'POST', body: JSON.stringify(payload) });
+      if (state.selectedCourse !== targetCourse) return;
+      currentDraft = draft;
       currentSaved = null;
       activeVariant = 'goc';
+      draftSaved = false;
       renderExamSheet();
       if (currentDraft.kha_thi) toast('Đã sinh đề xem trước thành công.', 'ok');
     } catch (err) {
       toast(err.message, 'err');
     } finally {
+      previewBusy = false;
       setBusy(btn, false);
     }
   }
 
   async function handleSaveExam(btn) {
-    if (!currentDraft?.kha_thi) return;
+    if (!currentDraft?.kha_thi || draftSaved || previewBusy) return;
+    const draftRef = currentDraft;
+    previewBusy = true;
     setBusy(btn, true, 'Đang lưu...');
     try {
       const res = await api('/api/de-thi', {
         method: 'POST',
         body: JSON.stringify({
-          ma_mon_hoc: currentDraft.ma_mon_hoc,
-          tieu_de: currentDraft.tieu_de,
-          thoi_gian_lam_bai: currentDraft.thoi_gian_lam_bai,
-          chi_tiet: currentDraft.de_goc.map((c) => ({
+          ma_mon_hoc: draftRef.ma_mon_hoc,
+          tieu_de: draftRef.tieu_de,
+          thoi_gian_lam_bai: draftRef.thoi_gian_lam_bai,
+          chi_tiet: draftRef.de_goc.map((c) => ({
             ma_cau_hoi: c.ma_cau_hoi,
             thu_tu: c.thu_tu,
             diem: c.diem,
           })),
         }),
       });
+      if (currentDraft === draftRef) {
+        draftSaved = true;
+      }
       toast(`Đã lưu đề thi ${res.ma_de_thi}.`, 'ok');
       await loadSavedExams();
     } catch (err) {
       toast(err.message, 'err');
     } finally {
-      setBusy(btn, false);
+      previewBusy = false;
+      if (currentDraft === draftRef && draftSaved) {
+        btn.disabled = true;
+        btn.textContent = 'Đã lưu';
+      } else {
+        setBusy(btn, false);
+      }
     }
   }
 
   async function handleExport(loai, btn) {
+    if (previewBusy) return;
+    if (currentSaved && !(currentSaved.cac_cau || []).length) {
+      return toast('Đề thi chưa có câu hỏi nào để xuất file.', 'err');
+    }
+    if (!currentSaved && !currentDraft?.kha_thi) return;
+
+    previewBusy = true;
     setBusy(btn, true, 'Đang xuất...');
     try {
       if (currentSaved) {
@@ -289,14 +344,25 @@
     } catch (err) {
       toast(err.message, 'err');
     } finally {
+      previewBusy = false;
       setBusy(btn, false);
     }
   }
 
-  async function loadSavedExams() {
-    const q = state.selectedCourse ? `?ma_mon_hoc=${encodeURIComponent(state.selectedCourse)}` : '';
+  async function loadSavedExams(btn = null) {
+    if (btn?.disabled) return;
+    const targetCourse = state.selectedCourse;
+    const reqId = ++savedReqId;
+    if (!targetCourse) {
+      $('saved-exam-count').textContent = '0';
+      $('saved-exam-list').innerHTML = '<div class="empty-box">Hãy chọn một học phần để xem danh sách đề đã lưu.</div>';
+      return;
+    }
+    const q = `?ma_mon_hoc=${encodeURIComponent(targetCourse)}`;
+    if (btn) setBusy(btn, true, 'Đang tải...');
     try {
       const res = await api(`/api/de-thi${q}`);
+      if (reqId !== savedReqId || state.selectedCourse !== targetCourse) return;
       const list = res.danh_sach || [];
       $('saved-exam-count').textContent = String(list.length);
       $('saved-exam-list').innerHTML = list.length
@@ -304,7 +370,7 @@
             <div class="item-card row-between wrap">
               <div>
                 <b>${esc(d.tieu_de)}</b>
-                <div class="muted small-text">${esc(d.ma_de_thi)} · ${d.tong_so_cau} câu · ${d.thoi_gian_lam_bai} phút</div>
+                <div class="muted small-text">${esc(d.ma_de_thi)} · ${esc(d.tong_so_cau)} câu · ${esc(d.thoi_gian_lam_bai)} phút</div>
               </div>
               <div class="btn-group">
                 <button class="btn btn-outline btn-sm" type="button" data-open-exam="${esc(d.ma_de_thi)}">Mở xem</button>
@@ -313,7 +379,11 @@
             </div>`).join('')
         : '<div class="empty-box">Chưa có đề thi nào được lưu cho học phần này.</div>';
     } catch (err) {
+      if (reqId !== savedReqId || state.selectedCourse !== targetCourse) return;
+      $('saved-exam-count').textContent = '0';
       $('saved-exam-list').innerHTML = `<div class="empty-box">${esc(err.message)}</div>`;
+    } finally {
+      if (btn) setBusy(btn, false);
     }
   }
 
@@ -323,8 +393,15 @@
     updateBloomSum();
 
     onCatalogChange(() => {
-      renderChapterConstraints();
-      loadSavedExams();
+      const changed = state.selectedCourse !== lastCourse;
+      lastCourse = state.selectedCourse;
+      if (changed) {
+        resetExamPreview();
+        renderChapterConstraints(false);
+        loadSavedExams();
+      } else {
+        renderChapterConstraints(true);
+      }
     });
 
     document.querySelectorAll('[data-m3tab]').forEach((b) =>
@@ -342,13 +419,12 @@
     $('btn-reset-exam').addEventListener('click', () => {
       $('m3-form').reset();
       updateBloomSum();
-      currentDraft = null;
-      currentSaved = null;
-      renderEmptyPreview();
+      resetExamPreview();
     });
-    $('btn-reload-exams').addEventListener('click', loadSavedExams);
+    $('btn-reload-exams').addEventListener('click', () => loadSavedExams($('btn-reload-exams')));
 
     $('e-preview').addEventListener('click', (e) => {
+      if (previewBusy) return;
       const varBtn = e.target.closest('[data-var]');
       if (varBtn) {
         activeVariant = varBtn.dataset.var;
@@ -356,10 +432,14 @@
       }
       if (e.target.id === 'btn-save-exam') return handleSaveExam(e.target);
       const expBtn = e.target.closest('[data-exp]');
-      if (expBtn) return handleExport(expBtn.dataset.exp, expBtn);
+      if (expBtn && !expBtn.disabled) return handleExport(expBtn.dataset.exp, expBtn);
     });
     $('e-preview').addEventListener('change', (e) => {
       if (e.target.id === 'chk-show-ans') {
+        if (previewBusy) {
+          e.target.checked = showAnswers;
+          return;
+        }
         showAnswers = e.target.checked;
         renderExamSheet();
       }
@@ -368,27 +448,43 @@
     $('saved-exam-list').addEventListener('click', async (e) => {
       const openBtn = e.target.closest('[data-open-exam]');
       if (openBtn) {
+        if (openBtn.disabled || previewBusy) return;
+        const targetCourse = state.selectedCourse;
+        previewBusy = true;
+        setBusy(openBtn, true, 'Đang mở...');
         try {
-          currentSaved = await api(`/api/de-thi/${encodeURIComponent(openBtn.dataset.openExam)}`);
+          const detail = await api(`/api/de-thi/${encodeURIComponent(openBtn.dataset.openExam)}`);
+          if (state.selectedCourse !== targetCourse) return;
+          currentSaved = detail;
           currentDraft = null;
+          draftSaved = false;
+          activeVariant = 'goc';
           renderExamSheet();
         } catch (err) {
           toast(err.message, 'err');
+        } finally {
+          previewBusy = false;
+          setBusy(openBtn, false);
         }
         return;
       }
       const delBtn = e.target.closest('[data-del-exam]');
-      if (delBtn && confirm(`Xóa đề thi ${delBtn.dataset.delExam}?`)) {
+      if (delBtn) {
+        if (delBtn.disabled) return;
+        const examId = delBtn.dataset.delExam;
+        if (!confirm(`Xóa đề thi ${examId}?`)) return;
+        setBusy(delBtn, true, 'Đang xóa...');
         try {
-          await api(`/api/de-thi/${encodeURIComponent(delBtn.dataset.delExam)}`, { method: 'DELETE' });
-          if (currentSaved?.ma_de_thi === delBtn.dataset.delExam) {
-            currentSaved = null;
-            renderEmptyPreview();
+          await api(`/api/de-thi/${encodeURIComponent(examId)}`, { method: 'DELETE' });
+          if (currentSaved?.ma_de_thi === examId) {
+            resetExamPreview();
           }
           toast('Đã xóa đề thi.', 'ok');
-          loadSavedExams();
+          await loadSavedExams();
         } catch (err) {
           toast(err.message, 'err');
+        } finally {
+          setBusy(delBtn, false);
         }
       }
     });
