@@ -220,10 +220,13 @@
       <form id="m2-form" class="card stack">
         <h2>Tìm kiếm câu hỏi liên quan</h2>
 
-        <label class="field">
-          <span>Từ khóa hoặc mô tả câu hỏi cần tìm <b>*</b></span>
+        <div class="field">
+          <div class="field-head">
+            <label for="s-query" class="field-label">Từ khóa hoặc mô tả câu hỏi cần tìm <b>*</b></label>
+            <button class="sym-btn" type="button" data-sym-target="s-query" title="Chèn ký tự Toán – CNTT" aria-label="Chèn ký tự Toán – CNTT">&sum;</button>
+          </div>
           <input id="s-query" class="ctrl" type="search" maxlength="2000" placeholder="Ví dụ: duyệt đồ thị BFS, độ phức tạp QuickSort, cây AVL..." />
-        </label>
+        </div>
 
         <div class="grid-2-equal">
           <label class="field">

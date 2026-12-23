@@ -215,7 +215,15 @@ textarea.ctrl { min-height: 84px; resize: vertical; }
 .exam-q:last-child { border-bottom: none; }
 .q-opts { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 14px; padding-left: 12px; }
 .opt-right { color: var(--ok-text); font-weight: 700; }
-.essay-key { padding: 8px 10px; background: var(--ok-bg); border-left: 3px solid var(--ok-text); font-size: 14px; }
+.essay-key { padding: 8px 10px; background: var(--ok-bg); border-left: 3px solid var(--ok-text); font-size: 14px; white-space: pre-wrap; }
+.exam-part-head { padding: 10px 0 6px; font-weight: 700; color: var(--navy); border-bottom: 1px solid var(--line); }
+.exam-cluster-box { padding: 10px 12px; border-radius: 6px; background: var(--bg); border-left: 3px solid var(--navy); display: flex; flex-direction: column; gap: 4px; }
+.exam-cluster-lead { font-weight: 700; font-style: italic; color: var(--navy); font-size: 14px; }
+.exam-cluster-list { display: flex; flex-direction: column; gap: 10px; padding-left: 12px; margin-top: 4px; }
+.exam-cluster-q { display: flex; flex-direction: column; gap: 6px; padding-top: 8px; border-top: 1px dashed var(--line-soft); }
+.exam-cluster-q:first-child { border-top: none; padding-top: 2px; }
+.exam-subparts { display: flex; flex-direction: column; gap: 8px; padding-left: 16px; margin-top: 2px; }
+.exam-subpart { display: flex; flex-direction: column; gap: 4px; }
 .saved-var-ctrl { display: inline-flex; align-items: center; gap: 6px; }
 .ctrl-narrow { width: 68px; }
 

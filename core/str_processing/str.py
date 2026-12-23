@@ -43,6 +43,11 @@ class CauHoiLienQuan:
     diem_lien_quan: float
     phan_tram_lien_quan: float
     muc_lien_quan: str
+    ma_cau_cha: int | None = None
+    thu_tu_y: int | None = None
+    noi_dung_cha: str = ""
+    loai_nhom: str = ""
+    kieu_hien_thi: str = ""
 
 
 @dataclass
@@ -173,6 +178,14 @@ def tim_kiem_lien_quan(
             clo_muc_tieu=clo_muc_tieu,
         )
         ma_mon_cau = str(d.get("ma_mon_hoc") or ma_mon_chuan or "")
+        loai_cau_chuan = str(d.get("loai_cau") or "ESSAY").upper()
+        ma_cha_raw = d.get("ma_cau_cha")
+        thu_tu_y_raw = d.get("thu_tu_y")
+        ma_cau_cha = int(ma_cha_raw) if ma_cha_raw is not None else None
+        thu_tu_y = int(thu_tu_y_raw) if thu_tu_y_raw is not None else None
+        loai_nhom = str(d.get("loai_nhom") or "").strip().upper()
+        if ma_cau_cha is not None and not loai_nhom:
+            loai_nhom = "GROUP_MCQ" if loai_cau_chuan == "MCQ" else "GROUP_ESSAY"
         da_cham.append(
             CauHoiLienQuan(
                 ma_cau_hoi=int(d["ma_cau_hoi"]),
@@ -184,7 +197,7 @@ def tim_kiem_lien_quan(
                 ma_muc_do=int(d["ma_muc_do"]),
                 ten_muc_do=str(d.get("ten_muc_do") or ""),
                 clo=chuan_hoa_clo(d.get("clo")),
-                loai_cau=str(d.get("loai_cau") or "ESSAY").upper(),
+                loai_cau=loai_cau_chuan,
                 noi_dung=str(d["noi_dung"]),
                 diem_cosine=round(cos, 4),
                 match_bloom=m_bloom,
@@ -192,6 +205,11 @@ def tim_kiem_lien_quan(
                 diem_lien_quan=diem_lq,
                 phan_tram_lien_quan=round(diem_lq * 100, 1),
                 muc_lien_quan=_gan_nhan_lien_quan(diem_lq),
+                ma_cau_cha=ma_cau_cha,
+                thu_tu_y=thu_tu_y,
+                noi_dung_cha=str(d.get("noi_dung_cha") or ""),
+                loai_nhom=loai_nhom,
+                kieu_hien_thi=str(d.get("kieu_hien_thi") or "").strip().lower(),
             )
         )
 

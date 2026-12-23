@@ -103,20 +103,210 @@
     return out;
   }
 
+  const roundScore = (val) => {
+    const n = Number(val);
+    return Number.isFinite(n) ? Math.round(n * 100) / 100 : 0;
+  };
+  const sumScores = (list) => roundScore((list || []).reduce((acc, q) => acc + (Number(q?.diem) || 0), 0));
+  const formatScoreSuffix = (val) => {
+    const n = roundScore(val);
+    return n > 0 ? ` (${n} điểm)` : '';
+  };
+  const partLetter = (idx) => (idx >= 0 && idx < 26 ? String.fromCharCode(97 + idx) : `y${idx + 1}`);
+  const formatClusterLead = (startNo, count) =>
+    count > 1 ? `Dùng ngữ liệu sau cho các câu ${startNo}–${startNo + count - 1}:` : `Dùng ngữ liệu sau cho câu ${startNo}:`;
+  const formatQuestionCount = (displayedCount, leafCount) =>
+    displayedCount > 0 && displayedCount !== leafCount ? `${displayedCount} câu (${leafCount} câu/ý)` : `${leafCount} câu`;
+  const parseNullableInt = (raw) =>
+    raw !== null && raw !== undefined && raw !== '' && Number.isFinite(Number(raw)) ? Number(raw) : null;
+
   function normalizeQuestion(q) {
-    const da = q.dap_an && typeof q.dap_an === 'object' ? q.dap_an : {};
+    const da = q?.dap_an && typeof q.dap_an === 'object' ? q.dap_an : {};
+    const loai_cau = String(q?.loai_cau || da.loai_cau || 'ESSAY').trim().toUpperCase();
+    const ma_cau_cha = parseNullableInt(q?.ma_cau_cha);
+    const thu_tu_y = parseNullableInt(q?.thu_tu_y);
+    const noi_dung_cha = String(q?.noi_dung_cha ?? da.noi_dung_cha ?? '').trim();
+    const kieu_hien_thi = String(q?.kieu_hien_thi ?? da.kieu_hien_thi ?? '').trim().toLowerCase();
+    let loai_nhom = String(q?.loai_nhom ?? da.loai_nhom ?? '').trim().toUpperCase();
+    if (ma_cau_cha !== null && !loai_nhom) loai_nhom = loai_cau === 'MCQ' ? 'GROUP_MCQ' : 'GROUP_ESSAY';
+    const lua_chon =
+      q?.lua_chon && typeof q.lua_chon === 'object'
+        ? q.lua_chon
+        : da.lua_chon && typeof da.lua_chon === 'object' ? da.lua_chon : {};
     return {
-      thu_tu: q.thu_tu,
-      ma_cau_hoi: q.ma_cau_hoi,
-      diem: q.diem,
-      ten_chuong: q.ten_chuong || '',
-      ten_muc_do: q.ten_muc_do || '',
-      clo: q.clo || da.clo || '',
-      loai_cau: (q.loai_cau || da.loai_cau || 'ESSAY').toUpperCase(),
-      noi_dung: q.noi_dung || '',
-      lua_chon: q.lua_chon || da.lua_chon || {},
-      dap_an_dung: q.dap_an_dung || da.dap_an_dung || '',
+      thu_tu: q?.thu_tu,
+      ma_cau_hoi: q?.ma_cau_hoi,
+      diem: roundScore(q?.diem || 0),
+      ten_chuong: q?.ten_chuong || '',
+      ten_muc_do: q?.ten_muc_do || '',
+      clo: q?.clo || da.clo || '',
+      loai_cau,
+      noi_dung: String(q?.noi_dung || ''),
+      lua_chon,
+      dap_an_dung: String(q?.dap_an_dung ?? da.dap_an_dung ?? ''),
+      ma_cau_cha,
+      thu_tu_y,
+      noi_dung_cha,
+      loai_nhom,
+      kieu_hien_thi,
     };
+  }
+
+  function groupContiguousByParent(list) {
+    const groups = [];
+    for (const q of list) {
+      const prev = groups[groups.length - 1];
+      if (q.ma_cau_cha !== null && prev && prev.ma_cau_cha === q.ma_cau_cha) {
+        prev.items.push(q);
+        if (!prev.noi_dung_cha && q.noi_dung_cha) prev.noi_dung_cha = q.noi_dung_cha;
+      } else {
+        groups.push({ ma_cau_cha: q.ma_cau_cha, noi_dung_cha: q.noi_dung_cha, items: [q] });
+      }
+    }
+    return groups;
+  }
+
+  function buildExamDisplayModel(rawQuestions) {
+    const normalized = (rawQuestions || []).map(normalizeQuestion);
+    const mcq = normalized.filter((q) => q.loai_cau === 'MCQ');
+    const essay = normalized.filter((q) => q.loai_cau !== 'MCQ');
+    const hasTwoParts = mcq.length > 0 && essay.length > 0;
+    const sections = [];
+    let totalDisplayedQuestions = 0;
+
+    if (mcq.length) {
+      let stt = 1;
+      const blocks = [];
+      for (const grp of groupContiguousByParent(mcq)) {
+        if (grp.ma_cau_cha === null) {
+          blocks.push({ kind: 'SINGLE_MCQ', questionNumber: stt++, question: grp.items[0] });
+        } else {
+          const leadLabel = formatClusterLead(stt, grp.items.length);
+          const questions = grp.items.map((q) => ({ questionNumber: stt++, question: q }));
+          blocks.push({ kind: 'CLUSTER_MCQ', leadLabel, noi_dung_cha: grp.noi_dung_cha, questions });
+        }
+      }
+      totalDisplayedQuestions += stt - 1;
+      sections.push({
+        title: hasTwoParts ? `PHẦN I. TRẮC NGHIỆM${formatScoreSuffix(sumScores(mcq))}` : '',
+        blocks,
+      });
+    }
+
+    if (essay.length) {
+      let stt = mcq.length + 1;
+      const startEssay = stt;
+      const blocks = [];
+      for (const grp of groupContiguousByParent(essay)) {
+        if (grp.ma_cau_cha === null) {
+          blocks.push({ kind: 'SINGLE_ESSAY', questionNumber: stt++, question: grp.items[0] });
+        } else if (grp.items[0].kieu_hien_thi === 'chum') {
+          const leadLabel = formatClusterLead(stt, grp.items.length);
+          const questions = grp.items.map((q) => ({ questionNumber: stt++, question: q }));
+          blocks.push({ kind: 'CLUSTER_ESSAY', leadLabel, noi_dung_cha: grp.noi_dung_cha, questions });
+        } else {
+          blocks.push({
+            kind: 'MULTI_ESSAY',
+            questionNumber: stt++,
+            totalScore: sumScores(grp.items),
+            noi_dung_cha: grp.noi_dung_cha,
+            parts: grp.items.map((q, idx) => ({ partLabel: partLetter(idx), question: q })),
+          });
+        }
+      }
+      totalDisplayedQuestions += stt - startEssay;
+      sections.push({
+        title: hasTwoParts ? `PHẦN II. TỰ LUẬN${formatScoreSuffix(sumScores(essay))}` : '',
+        blocks,
+      });
+    }
+
+    return { sections, totalLeafItems: normalized.length, totalDisplayedQuestions };
+  }
+
+  function renderMcqOptionsHtml(q) {
+    const rightKey = q.dap_an_dung.trim().toUpperCase();
+    return `<div class="q-opts">${['A', 'B', 'C', 'D'].map((k) => {
+      const isRight = showAnswers && rightKey === k;
+      return `<div class="${isRight ? 'opt-right' : ''}"><b>${esc(k)}.</b> ${esc(q.lua_chon[k] || '')}${isRight ? ' ✓' : ''}</div>`;
+    }).join('')}</div>`;
+  }
+
+  function renderStandaloneQuestionHtml(questionNumber, q, nested = false) {
+    const meta = [q.ten_chuong, q.ten_muc_do, q.clo].filter(Boolean).join(' · ');
+    let ansHtml = '';
+    if (q.loai_cau === 'MCQ') {
+      ansHtml = renderMcqOptionsHtml(q);
+    } else if (showAnswers) {
+      ansHtml = `<div class="essay-key"><b>Hướng dẫn chấm:</b> ${esc(q.dap_an_dung.trim() || '(Chưa nhập hướng dẫn chấm)')}</div>`;
+    }
+    return `
+      <div class="${nested ? 'exam-cluster-q' : 'exam-q'}">
+        <div class="row-between wrap">
+          <b>Câu ${esc(questionNumber)}${esc(formatScoreSuffix(q.diem))}</b>
+          <span class="muted small-text">${esc(meta)}</span>
+        </div>
+        <p class="item-text">${esc(q.noi_dung)}</p>
+        ${ansHtml}
+      </div>`;
+  }
+
+  function renderBlockHtml(block) {
+    if (block.kind === 'SINGLE_MCQ' || block.kind === 'SINGLE_ESSAY') {
+      return renderStandaloneQuestionHtml(block.questionNumber, block.question, false);
+    }
+    if (block.kind === 'CLUSTER_MCQ' || block.kind === 'CLUSTER_ESSAY') {
+      const parentHtml = block.noi_dung_cha
+        ? `<p class="item-text exam-cluster-stem">${esc(block.noi_dung_cha)}</p>`
+        : '';
+      const childrenHtml = block.questions
+        .map((item) => renderStandaloneQuestionHtml(item.questionNumber, item.question, true))
+        .join('');
+      return `
+        <div class="exam-q exam-cluster">
+          <div class="exam-cluster-box">
+            <div class="exam-cluster-lead">${esc(block.leadLabel)}</div>
+            ${parentHtml}
+          </div>
+          <div class="exam-cluster-list">${childrenHtml}</div>
+        </div>`;
+    }
+    const chapters = [...new Set(block.parts.map((p) => p.question.ten_chuong).filter(Boolean))];
+    const commonChapter = chapters.length === 1 ? chapters[0] : '';
+    const headMeta = [commonChapter, `${block.parts.length} ý`].filter(Boolean).join(' · ');
+    const partsHtml = block.parts.map(({ partLabel, question: q }) => {
+      const meta = [q.ten_chuong !== commonChapter ? q.ten_chuong : '', q.ten_muc_do, q.clo]
+        .filter(Boolean)
+        .join(' · ');
+      const keyHtml = showAnswers
+        ? `<div class="essay-key"><b>Hướng dẫn chấm ý ${esc(partLabel)}):</b> ${esc(q.dap_an_dung.trim() || '(Chưa nhập hướng dẫn chấm)')}</div>`
+        : '';
+      return `
+        <div class="exam-subpart">
+          <div class="row-between wrap">
+            <b>${esc(partLabel)})${esc(formatScoreSuffix(q.diem))}</b>
+            ${meta ? `<span class="muted small-text">${esc(meta)}</span>` : ''}
+          </div>
+          <p class="item-text">${esc(q.noi_dung)}</p>
+          ${keyHtml}
+        </div>`;
+    }).join('');
+    return `
+      <div class="exam-q">
+        <div class="row-between wrap">
+          <b>Câu ${esc(block.questionNumber)}${esc(formatScoreSuffix(block.totalScore))}</b>
+          <span class="muted small-text">${esc(headMeta)}</span>
+        </div>
+        ${block.noi_dung_cha ? `<p class="item-text">${esc(block.noi_dung_cha)}</p>` : ''}
+        <div class="exam-subparts">${partsHtml}</div>
+      </div>`;
+  }
+
+  function renderExamSectionsHtml(model) {
+    return model.sections.map((sec) => {
+      const headHtml = sec.title ? `<div class="exam-part-head">${esc(sec.title)}</div>` : '';
+      return `${headHtml}${sec.blocks.map(renderBlockHtml).join('')}`;
+    }).join('');
   }
 
   function renderExamSheet() {
@@ -139,9 +329,13 @@
       if (found) questions = found.cac_cau || [];
     }
 
+    const displayModel = buildExamDisplayModel(questions);
+    const leafCount = Number(src.tong_so_cau ?? displayModel.totalLeafItems) || displayModel.totalLeafItems;
+    const countLabel = formatQuestionCount(displayModel.totalDisplayedQuestions, leafCount);
+
     $('e-meta').textContent = isSaved
       ? `Mã lưu: ${src.ma_de_thi}`
-      : `Xem trước · ${src.tong_so_cau} câu (thang 10 điểm)`;
+      : `Xem trước · ${countLabel} (thang 10 điểm)`;
 
     let statsHtml = '';
     if (!isSaved) {
@@ -155,12 +349,12 @@
       statsHtml = `
         <div class="stats-strip">
           <div>Ứng viên hợp lệ: <b>${esc(src.so_ung_vien_hop_le)}</b> · Cặp xung đột đã né: <b>${esc(src.so_cap_xung_dot)}</b> · Max cosine trong đề: <b>${esc(maxSim)}</b> (&le; ${esc(src.nguong_tuong_dong_toi_da)})</div>
-          <div class="muted">Phủ chuẩn: ${esc(bloomTxt || '—')} · ${chCount} chương · ${cloCount} CLO</div>
+          <div class="muted">Phủ chuẩn: ${esc(bloomTxt || '—')} · ${esc(chCount)} chương · ${esc(cloCount)} CLO</div>
         </div>`;
     } else {
       statsHtml = `
         <div class="stats-strip">
-          <div><b>${esc(src.tieu_de)}</b> (${esc(src.ma_mon_hoc)}) · ${esc(src.tong_so_cau)} câu · ${esc(src.thoi_gian_lam_bai)} phút</div>
+          <div><b>${esc(src.tieu_de)}</b> (${esc(src.ma_mon_hoc)}) · ${esc(countLabel)} · ${esc(src.thoi_gian_lam_bai)} phút</div>
         </div>`;
     }
 
@@ -171,33 +365,10 @@
         ].join('')
       : `<span class="badge badge-ok">Đề đã lưu</span>`;
 
-    const qListHtml = questions.map((raw, i) => {
-      const q = normalizeQuestion(raw);
-      const meta = [q.ten_chuong, q.ten_muc_do, q.clo].filter(Boolean).join(' · ');
-      let optHtml = '';
-      if (q.loai_cau === 'MCQ') {
-        optHtml = `<div class="q-opts">${['A', 'B', 'C', 'D'].map((k) => {
-          const isRight = showAnswers && q.dap_an_dung.toUpperCase() === k;
-          return `<div class="${isRight ? 'opt-right' : ''}"><b>${k}.</b> ${esc(q.lua_chon[k] || '')}${isRight ? ' ✓' : ''}</div>`;
-        }).join('')}</div>`;
-      } else if (showAnswers) {
-        optHtml = `<div class="essay-key"><b>Hướng dẫn chấm:</b> ${esc(q.dap_an_dung || '(Chưa có)')}</div>`;
-      }
-      return `
-        <div class="exam-q">
-          <div class="row-between wrap">
-            <b>Câu ${esc(q.thu_tu || i + 1)} (${Number(q.diem || 0)} điểm)</b>
-            <span class="muted small-text">${esc(meta)}</span>
-          </div>
-          <p class="item-text">${esc(q.noi_dung)}</p>
-          ${optHtml}
-        </div>`;
-    }).join('');
-
     const isEmptyQuestions = !questions.length;
     const sheetHtml = isEmptyQuestions
       ? '<div class="empty-box">Đề thi này chưa có câu hỏi nào để xem trước hoặc xuất file.</div>'
-      : `<div class="exam-sheet">${qListHtml}</div>`;
+      : `<div class="exam-sheet">${renderExamSectionsHtml(displayModel)}</div>`;
 
     const saveBtn = !isSaved
       ? `<button id="btn-save-exam" class="btn btn-primary" type="button" ${draftSaved || isEmptyQuestions ? 'disabled' : ''}>${draftSaved ? 'Đã lưu' : 'Lưu đề vào kho'}</button>`

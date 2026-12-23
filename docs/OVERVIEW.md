@@ -314,8 +314,5 @@ Tổng số ca kiểm thử `pytest` offline thực thi hiện tại là **108 p
 Các tính năng sau **chưa triển khai** trong phiên bản hiện tại:
 
 * So sánh độ tương đồng đa phương thức cho câu hỏi có hình vẽ/sơ đồ (kết hợp embedding văn bản và embedding ảnh).
-* Giao diện Web và bộ đọc file Word (`.docx`) cho câu hỏi nhiều ý `GROUP_ESSAY` / `GROUP_MCQ` (tầng CSDL, Excel, Solver và xuất `.docx` đã hoàn thiện).
-* Phân quyền vai trò (Giảng viên ra đề, Trưởng bộ môn duyệt đề, Quản trị viên).
-=======
-* Hỗ trợ câu tự luận nhiều ý cha–con thuộc nhiều chương khác nhau (bổ sung bảng nối `cau_hoi_chuong` hoặc khóa đệ quy `ma_cau_cha`).
+* Bộ đọc file Word (`.docx`) cho câu hỏi nhiều ý `GROUP_ESSAY` / `GROUP_MCQ` (tầng CSDL, Excel, nhập tay/xem trước/tìm kiếm Web, Solver và xuất `.docx` UNETI đã hoàn thiện).
 * Phân quyền vai trò (Giảng viên ra đề, Trưởng bộ môn duyệt đề, Quản trị viên).
