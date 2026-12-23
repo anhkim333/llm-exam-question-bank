@@ -1361,3 +1361,123 @@ def test_xuat_word_nhom_group_mcq_va_group_essay_va_routes_m3_tu_db() -> None:
     assert "a) (2.5 điểm): Chọn chốt và phân hoạch." in text_da
     assert "b) (2.5 điểm): O(n^2) khi mảng đã có thứ tự." in text_da
 
+
+def test_khung_tieu_de_uneti_chuan_numpages_va_ma_de() -> None:
+    from docx.oxml.ns import qn
+
+    cau_mau = [
+        {
+            "thu_tu": 1,
+            "loai_cau": "MCQ",
+            "noi_dung": "Stack hoạt động theo nguyên lý nào?",
+            "lua_chon": {"A": "FIFO", "B": "LIFO", "C": "LRU", "D": "RR"},
+            "dap_an_dung": "B",
+            "diem": 10.0,
+        }
+    ]
+
+    # 1. File đề có mã đề 101 và đầy đủ ten_mon_hoc
+    raw_de = exam_export.xuat_de_thi_docx(
+        cau_mau,
+        tieu_de="Đề thi cuối kỳ",
+        ma_mon_hoc="DSA",
+        ten_mon_hoc="Cấu trúc dữ liệu và Giải thuật",
+        thoi_gian_lam_bai=90,
+        ma_de="101",
+    )
+    doc_de = Document(io.BytesIO(raw_de))
+    tbl = doc_de.tables[0]
+    trai = tbl.rows[0].cells[0].text
+    phai = tbl.rows[0].cells[1].text
+    toan_bo_p = "\n".join(p.text for p in doc_de.paragraphs)
+
+    assert "BỘ CÔNG THƯƠNG" not in trai
+    assert "BỘ CÔNG THƯƠNG" not in toan_bo_p
+    assert "Học phần:" not in toan_bo_p
+    assert "Không sử dụng tài liệu" not in toan_bo_p
+
+    # Cột trái: 2 dòng tên trường -> gạch ngang -> tên khoa
+    assert "TRƯỜNG ĐẠI HỌC" in trai
+    assert "KINH TẾ - KỸ THUẬT CÔNG NGHIỆP" in trai
+    assert "KHOA CÔNG NGHỆ THÔNG TIN" in trai
+    pos_truong = trai.index("KINH TẾ - KỸ THUẬT CÔNG NGHIỆP")
+    pos_gach = trai.index("──")
+    pos_khoa = trai.index("KHOA CÔNG NGHỆ THÔNG TIN")
+    assert pos_truong < pos_gach < pos_khoa
+
+    # Cột phải: chuẩn UNETI
+    assert "ĐỀ THI HẾT HỌC PHẦN" in phai
+    assert "CẤU TRÚC DỮ LIỆU VÀ GIẢI THUẬT" in phai
+    assert "Hệ đào tạo: ĐẠI HỌC" in phai
+    assert "Thời gian làm bài: 90 phút, không kể thời gian phát đề" in phai
+    assert "Đề thi gồm" in phai and "trang" in phai
+    assert phai.rstrip().endswith("──")
+
+    # Dòng mã đề dưới bảng tiêu đề
+    assert "ĐỀ SỐ 101" in toan_bo_p
+
+    # Kiểm tra layout bảng fixed, không viền dưới, độ rộng 2 cột hợp lý (~48%/52%)
+    tbl_pr = tbl._tbl.tblPr
+    layout = tbl_pr.find(qn("w:tblLayout"))
+    assert layout is not None and layout.get(qn("w:type")) == "fixed"
+    bottom_border = tbl_pr.find(f"{qn('w:tblBorders')}/{qn('w:bottom')}")
+    assert bottom_border is not None and bottom_border.get(qn("w:val")) == "none"
+    w_trai = tbl.rows[0].cells[0].width
+    w_phai = tbl.rows[0].cells[1].width
+    assert w_trai is not None and w_phai is not None and w_trai < w_phai
+
+    # Kiểm tra trường OpenXML NUMPAGES (có xml:space="preserve") và updateFields=true
+    xml_de = doc_de.element.xml
+    assert "NUMPAGES" in xml_de
+    instr_nodes = tbl.rows[0].cells[1]._tc.findall(f".//{qn('w:instrText')}")
+    assert any(
+        "NUMPAGES" in (n.text or "") and n.get("{http://www.w3.org/XML/1998/namespace}space") == "preserve"
+        for n in instr_nodes
+    )
+    fld_types = [
+        n.get(qn("w:fldCharType"))
+        for n in tbl.rows[0].cells[1]._tc.findall(f".//{qn('w:fldChar')}")
+    ]
+    assert {"begin", "separate", "end"}.issubset(set(fld_types))
+    upd = doc_de.settings.element.find(qn("w:updateFields"))
+    assert upd is not None and upd.get(qn("w:val")) == "true"
+
+    # 2. File đề gốc (ma_de="") -> ẩn dòng ĐỀ SỐ, fallback tên môn sang ma_mon_hoc
+    raw_goc = exam_export.xuat_de_thi_docx(
+        cau_mau,
+        tieu_de="Đề thi thử",
+        ma_mon_hoc="dsa",
+        ten_mon_hoc="",
+        ma_de="",
+        ten_truong="Trường Đại học Bách Khoa Hà Nội",
+        ten_khoa="Khoa Toán - Tin",
+    )
+    doc_goc = Document(io.BytesIO(raw_goc))
+    assert "ĐỀ SỐ" not in "\n".join(p.text for p in doc_goc.paragraphs)
+    trai_goc = doc_goc.tables[0].rows[0].cells[0].text
+    phai_goc = doc_goc.tables[0].rows[0].cells[1].text
+    assert "TRƯỜNG ĐẠI HỌC\nBÁCH KHOA HÀ NỘI" in trai_goc
+    assert "KHOA TOÁN - TIN" in trai_goc
+    assert "DSA" in phai_goc
+
+    # 3. File đáp án: ĐÁP ÁN & HƯỚNG DẪN CHẤM + Đáp án gồm {NUMPAGES} trang + fallback tieu_de
+    raw_da = exam_export.xuat_dap_an_docx(
+        cau_mau,
+        tieu_de="Thi kết thúc",
+        ma_mon_hoc="",
+        ten_mon_hoc="",
+        ma_de="202",
+        ten_truong="Học viện Công nghệ",
+    )
+    doc_da = Document(io.BytesIO(raw_da))
+    trai_da = doc_da.tables[0].rows[0].cells[0].text
+    phai_da = doc_da.tables[0].rows[0].cells[1].text
+    assert "HỌC VIỆN CÔNG NGHỆ" in trai_da
+    assert "ĐÁP ÁN & HƯỚNG DẪN CHẤM" in phai_da
+    assert "THI KẾT THÚC" in phai_da
+    assert "Đáp án gồm" in phai_da and "trang" in phai_da
+    assert "ĐỀ SỐ 202" in "\n".join(p.text for p in doc_da.paragraphs)
+    upd_da = doc_da.settings.element.find(qn("w:updateFields"))
+    assert upd_da is not None and upd_da.get(qn("w:val")) == "true"
+
+

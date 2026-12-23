@@ -10,8 +10,15 @@
   let showAnswers = false;
   let draftSaved = false;
   let previewBusy = false;
+  let savedVariantCount = 3;
   let lastCourse = '';
   let savedReqId = 0;
+
+  function normalizeVariantCount(raw, fallback = 3) {
+    const n = Number.parseInt(String(raw ?? '').trim(), 10);
+    if (!Number.isFinite(n)) return fallback;
+    return Math.min(20, Math.max(1, n));
+  }
 
   function renderEmptyPreview() {
     $('e-meta').textContent = 'Chưa sinh đề';
@@ -196,7 +203,13 @@
       ? `<button id="btn-save-exam" class="btn btn-primary" type="button" ${draftSaved || isEmptyQuestions ? 'disabled' : ''}>${draftSaved ? 'Đã lưu' : 'Lưu đề vào kho'}</button>`
       : '';
 
-    const expDis = isEmptyQuestions ? 'disabled' : '';
+    const expDis = isEmptyQuestions || previewBusy ? 'disabled' : '';
+    const savedVarCtrl = isSaved
+      ? `<label class="saved-var-ctrl" for="saved-variants">
+          <span class="small-text muted">Số mã đề</span>
+          <input id="saved-variants" class="ctrl ctrl-sm ctrl-narrow" type="number" min="1" max="20" value="${esc(savedVariantCount)}" ${expDis} />
+        </label>`
+      : '';
     box.innerHTML = `
       ${statsHtml}
       <div class="row-between wrap">
@@ -209,6 +222,7 @@
         <div class="actions-right wrap">
           <button class="btn btn-outline" type="button" data-exp="de" ${expDis}>Tải Đề (.docx)</button>
           <button class="btn btn-outline" type="button" data-exp="dap_an" ${expDis}>Tải Đáp án (.docx)</button>
+          ${savedVarCtrl}
           <button class="btn btn-outline" type="button" data-exp="zip" ${expDis}>Tải bộ mã đề (.zip)</button>
         </div>
       </div>`;
@@ -252,6 +266,7 @@
       currentSaved = null;
       activeVariant = 'goc';
       draftSaved = false;
+      previewBusy = false;
       renderExamSheet();
       if (currentDraft.kha_thi) toast('Đã sinh đề xem trước thành công.', 'ok');
     } catch (err) {
@@ -265,6 +280,10 @@
   async function handleSaveExam(btn) {
     if (!currentDraft?.kha_thi || draftSaved || previewBusy) return;
     const draftRef = currentDraft;
+    const targetCourse = state.selectedCourse;
+    const draftVariantLen = Array.isArray(draftRef.cac_ma_de) ? draftRef.cac_ma_de.length : 0;
+    let switchedToSaved = false;
+
     previewBusy = true;
     setBusy(btn, true, 'Đang lưu...');
     try {
@@ -284,13 +303,38 @@
       if (currentDraft === draftRef) {
         draftSaved = true;
       }
-      toast(`Đã lưu đề thi ${res.ma_de_thi}.`, 'ok');
+
+      if (state.selectedCourse === targetCourse && currentDraft === draftRef) {
+        try {
+          const detail = await api(`/api/de-thi/${encodeURIComponent(res.ma_de_thi)}`);
+          if (state.selectedCourse === targetCourse && currentDraft === draftRef) {
+            currentSaved = detail;
+            currentDraft = null;
+            activeVariant = 'goc';
+            draftSaved = false;
+            if (draftVariantLen >= 1) {
+              savedVariantCount = normalizeVariantCount(draftVariantLen, savedVariantCount);
+            }
+            switchedToSaved = true;
+            previewBusy = false;
+            renderExamSheet();
+          }
+          toast(`Đã lưu đề thi ${res.ma_de_thi}.`, 'ok');
+        } catch (detailErr) {
+          toast(`Đã lưu đề thi ${res.ma_de_thi}, nhưng chưa mở được bản đã lưu: ${detailErr.message}`, 'warn');
+        }
+      } else {
+        toast(`Đã lưu đề thi ${res.ma_de_thi}.`, 'ok');
+      }
+
       await loadSavedExams();
     } catch (err) {
       toast(err.message, 'err');
     } finally {
       previewBusy = false;
-      if (currentDraft === draftRef && draftSaved) {
+      if (switchedToSaved) {
+        // Đã chuyển khung xem trước sang đề đã lưu; không khôi phục nút Lưu cũ
+      } else if (currentDraft === draftRef && draftSaved) {
         btn.disabled = true;
         btn.textContent = 'Đã lưu';
       } else {
@@ -306,11 +350,15 @@
     }
     if (!currentSaved && !currentDraft?.kha_thi) return;
 
+    const varInput = currentSaved ? $('saved-variants') : null;
     previewBusy = true;
     setBusy(btn, true, 'Đang xuất...');
+    if (varInput) varInput.disabled = true;
     try {
       if (currentSaved) {
-        const soMa = Number($('e-variants').value) || 2;
+        const soMa = normalizeVariantCount(varInput ? varInput.value : savedVariantCount, 3);
+        savedVariantCount = soMa;
+        if (varInput) varInput.value = String(soMa);
         const q = new URLSearchParams({ loai, so_ma_de: String(soMa) });
         await downloadFile(
           `/api/de-thi/${encodeURIComponent(currentSaved.ma_de_thi)}/xuat?${q}`,
@@ -346,6 +394,10 @@
     } finally {
       previewBusy = false;
       setBusy(btn, false);
+      const varInputAfter = $('saved-variants');
+      if (varInputAfter && currentSaved && (currentSaved.cac_cau || []).length) {
+        varInputAfter.disabled = false;
+      }
     }
   }
 
@@ -434,6 +486,16 @@
       const expBtn = e.target.closest('[data-exp]');
       if (expBtn && !expBtn.disabled) return handleExport(expBtn.dataset.exp, expBtn);
     });
+    $('e-preview').addEventListener('input', (e) => {
+      if (e.target.id === 'saved-variants') {
+        const raw = e.target.value.trim();
+        if (!raw) return;
+        const n = Number(raw);
+        if (Number.isInteger(n) && n >= 1 && n <= 20) {
+          savedVariantCount = n;
+        }
+      }
+    });
     $('e-preview').addEventListener('change', (e) => {
       if (e.target.id === 'chk-show-ans') {
         if (previewBusy) {
@@ -442,6 +504,15 @@
         }
         showAnswers = e.target.checked;
         renderExamSheet();
+        return;
+      }
+      if (e.target.id === 'saved-variants') {
+        if (previewBusy) {
+          e.target.value = String(savedVariantCount);
+          return;
+        }
+        savedVariantCount = normalizeVariantCount(e.target.value, 3);
+        e.target.value = String(savedVariantCount);
       }
     });
 
@@ -459,6 +530,7 @@
           currentDraft = null;
           draftSaved = false;
           activeVariant = 'goc';
+          previewBusy = false;
           renderExamSheet();
         } catch (err) {
           toast(err.message, 'err');

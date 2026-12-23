@@ -16,9 +16,10 @@ from docx.shared import Cm, Pt
 from core.clean import CAC_LUA_CHON
 
 FONT_MAC_DINH = "Times New Roman"
-BO_CHU_QUAN_MAC_DINH = "BỘ CÔNG THƯƠNG"
 TEN_TRUONG_MAC_DINH = "TRƯỜNG ĐẠI HỌC KINH TẾ - KỸ THUẬT CÔNG NGHIỆP"
 TEN_KHOA_MAC_DINH = "KHOA CÔNG NGHỆ THÔNG TIN"
+_GACH_NGANG_NGAN = "──────────────"
+_DO_RONG_COT_TIEU_DE_CM = (8.25, 8.95)
 
 
 def _lay(doi_tuong: Any, khoa: str, mac_dinh: Any = "") -> Any:
@@ -56,7 +57,7 @@ def an_toan_ten_file(chuoi: str) -> str:
 
 
 def _dat_font_run(
-    run: Any, *, co_chu: int = 12, dam: bool = False, nghieng: bool = False
+    run: Any, *, co_chu: float = 12, dam: bool = False, nghieng: bool = False
 ) -> None:
     run.bold = dam
     run.italic = nghieng
@@ -75,7 +76,7 @@ def _them_run(
     doan: Any,
     van_ban: Any,
     *,
-    co_chu: int = 12,
+    co_chu: float = 12,
     dam: bool = False,
     nghieng: bool = False,
 ) -> Any:
@@ -88,7 +89,7 @@ def _them_doan(
     doc: Any,
     van_ban: str = "",
     *,
-    co_chu: int = 12,
+    co_chu: float = 12,
     dam: bool = False,
     nghieng: bool = False,
     can_le: Any = WD_ALIGN_PARAGRAPH.LEFT,
@@ -104,7 +105,7 @@ def _them_doan(
     return p
 
 
-def _ghi_o_bang(o: Any, van_ban: str, *, co_chu: int = 11, dam: bool = False) -> None:
+def _ghi_o_bang(o: Any, van_ban: str, *, co_chu: float = 11, dam: bool = False) -> None:
     p = o.paragraphs[0]
     p.alignment = WD_ALIGN_PARAGRAPH.CENTER
     _them_run(p, van_ban, co_chu=co_chu, dam=dam)
@@ -136,6 +137,87 @@ def _dat_vien_bang(bang: Any, *, vien_duoi: bool = False) -> None:
     bang._tbl.tblPr.append(borders)
 
 
+def _tach_dong_ten_truong(ten_truong: str) -> tuple[str, ...]:
+    sach = " ".join(_sach_xml(ten_truong).strip().upper().split())
+    if not sach:
+        return ()
+    tien_to = "TRƯỜNG ĐẠI HỌC "
+    if sach.startswith(tien_to):
+        phan_sau = sach[len(tien_to) :].strip()
+        if phan_sau:
+            return ("TRƯỜNG ĐẠI HỌC", phan_sau)
+    return (sach,)
+
+
+def _dat_bo_cuc_bang_co_dinh(bang: Any, do_rong_cm: tuple[float, ...]) -> None:
+    bang.autofit = False
+    tbl_pr = bang._tbl.tblPr
+    tong_dxa = sum(round(w * 1440 / 2.54) for w in do_rong_cm)
+    tbl_w = tbl_pr.find(qn("w:tblW"))
+    if tbl_w is None:
+        tbl_w = OxmlElement("w:tblW")
+        tbl_pr.append(tbl_w)
+    tbl_w.set(qn("w:w"), str(tong_dxa))
+    tbl_w.set(qn("w:type"), "dxa")
+
+    layout = tbl_pr.find(qn("w:tblLayout"))
+    if layout is None:
+        layout = OxmlElement("w:tblLayout")
+        tbl_pr.append(layout)
+    layout.set(qn("w:type"), "fixed")
+
+    for idx, rong_cm in enumerate(do_rong_cm):
+        bang.columns[idx].width = Cm(rong_cm)
+        for row in bang.rows:
+            cell = row.cells[idx]
+            cell.width = Cm(rong_cm)
+            tc_pr = cell._tc.get_or_add_tcPr()
+            tc_w = tc_pr.find(qn("w:tcW"))
+            if tc_w is None:
+                tc_w = OxmlElement("w:tcW")
+                tc_pr.append(tc_w)
+            tc_w.set(qn("w:w"), str(round(rong_cm * 1440 / 2.54)))
+            tc_w.set(qn("w:type"), "dxa")
+
+
+def _them_truong_word(doan: Any, ma_truong: str, *, co_chu: float = 11) -> None:
+    r_begin = doan.add_run()
+    _dat_font_run(r_begin, co_chu=co_chu)
+    fld_begin = OxmlElement("w:fldChar")
+    fld_begin.set(qn("w:fldCharType"), "begin")
+    r_begin._r.append(fld_begin)
+
+    r_instr = doan.add_run()
+    _dat_font_run(r_instr, co_chu=co_chu)
+    instr = OxmlElement("w:instrText")
+    instr.set(qn("xml:space"), "preserve")
+    instr.text = f" {ma_truong} "
+    r_instr._r.append(instr)
+
+    r_sep = doan.add_run()
+    _dat_font_run(r_sep, co_chu=co_chu)
+    fld_sep = OxmlElement("w:fldChar")
+    fld_sep.set(qn("w:fldCharType"), "separate")
+    r_sep._r.append(fld_sep)
+
+    _them_run(doan, "1", co_chu=co_chu)
+
+    r_end = doan.add_run()
+    _dat_font_run(r_end, co_chu=co_chu)
+    fld_end = OxmlElement("w:fldChar")
+    fld_end.set(qn("w:fldCharType"), "end")
+    r_end._r.append(fld_end)
+
+
+def _bat_tu_cap_nhat_truong(doc: Any) -> None:
+    settings_el = doc.settings.element
+    upd = settings_el.find(qn("w:updateFields"))
+    if upd is None:
+        upd = OxmlElement("w:updateFields")
+        settings_el.append(upd)
+    upd.set(qn("w:val"), "true")
+
+
 def _ve_khung_tieu_de_uneti(
     doc: Any,
     *,
@@ -148,37 +230,60 @@ def _ve_khung_tieu_de_uneti(
     ten_khoa: str,
     la_dap_an: bool,
 ) -> None:
+    _bat_tu_cap_nhat_truong(doc)
+
     bang = doc.add_table(rows=1, cols=2)
     bang.alignment = WD_TABLE_ALIGNMENT.CENTER
-    _dat_vien_bang(bang, vien_duoi=True)
+    _dat_vien_bang(bang, vien_duoi=False)
+    _dat_bo_cuc_bang_co_dinh(bang, _DO_RONG_COT_TIEU_DE_CM)
 
     p_trai = bang.rows[0].cells[0].paragraphs[0]
     p_trai.alignment = WD_ALIGN_PARAGRAPH.CENTER
-    p_trai.paragraph_format.space_after = Pt(4.0)
-    _them_run(p_trai, f"{BO_CHU_QUAN_MAC_DINH}\n", co_chu=10)
-    _them_run(p_trai, f"{ten_truong.upper()}\n", co_chu=10, dam=True)
-    _them_run(p_trai, f"{ten_khoa.upper()}\n", co_chu=10, dam=True)
-    _them_run(p_trai, "──────────", co_chu=10)
+    p_trai.paragraph_format.space_after = Pt(2.0)
+    cac_dong_truong = _tach_dong_ten_truong(ten_truong)
+    if cac_dong_truong:
+        _them_run(p_trai, "\n".join(cac_dong_truong) + "\n", co_chu=11, dam=True)
+    _them_run(p_trai, f"{_GACH_NGANG_NGAN}\n", co_chu=11)
+    khoa_hien_thi = _sach_xml(ten_khoa).strip().upper()
+    if khoa_hien_thi:
+        _them_run(p_trai, khoa_hien_thi, co_chu=11, dam=True)
 
     p_phai = bang.rows[0].cells[1].paragraphs[0]
     p_phai.alignment = WD_ALIGN_PARAGRAPH.CENTER
-    p_phai.paragraph_format.space_after = Pt(4.0)
-    nhan_loai = "ĐÁP ÁN & HƯỚNG DẪN CHẤM" if la_dap_an else "ĐỀ THI KẾT THÚC HỌC PHẦN"
+    p_phai.paragraph_format.space_after = Pt(2.0)
+    nhan_loai = "ĐÁP ÁN & HƯỚNG DẪN CHẤM" if la_dap_an else "ĐỀ THI HẾT HỌC PHẦN"
     _them_run(p_phai, f"{nhan_loai}\n", co_chu=12, dam=True)
-    _them_run(p_phai, f"{tieu_de}\n", co_chu=11, dam=True)
-    if ma_de:
-        _them_run(p_phai, f"Mã đề: {ma_de}", co_chu=11, dam=True)
-    else:
-        _them_run(p_phai, "Hệ đào tạo: Đại học chính quy", co_chu=10, nghieng=True)
 
-    mon_hien_thi = f"{ten_mon_hoc} ({ma_mon_hoc})" if ten_mon_hoc else ma_mon_hoc
-    p_meta = _them_doan(doc, "", khoang_truoc=6.0, khoang_sau=6.0)
-    _them_run(p_meta, "Học phần: ", co_chu=11, dam=True)
-    _them_run(p_meta, f"{mon_hien_thi}     |     ", co_chu=11)
-    _them_run(p_meta, "Thời gian làm bài: ", co_chu=11, dam=True)
-    _them_run(p_meta, f"{thoi_gian_lam_bai} phút", co_chu=11)
-    if not la_dap_an:
-        _them_run(p_meta, " (Không sử dụng tài liệu)", co_chu=11, nghieng=True)
+    ten_hoc_phan = (
+        _sach_xml(ten_mon_hoc).strip()
+        or _sach_xml(ma_mon_hoc).strip()
+        or _sach_xml(tieu_de).strip()
+    ).upper()
+    if ten_hoc_phan:
+        _them_run(p_phai, f"{ten_hoc_phan}\n", co_chu=11, dam=True)
+    _them_run(p_phai, "Hệ đào tạo: ĐẠI HỌC\n", co_chu=11, dam=True)
+    _them_run(
+        p_phai,
+        f"Thời gian làm bài: {thoi_gian_lam_bai} phút, không kể thời gian phát đề\n",
+        co_chu=11,
+    )
+    nhan_so_trang = "Đáp án" if la_dap_an else "Đề thi"
+    _them_run(p_phai, f"{nhan_so_trang} gồm ", co_chu=11)
+    _them_truong_word(p_phai, "NUMPAGES", co_chu=11)
+    _them_run(p_phai, " trang\n", co_chu=11)
+    _them_run(p_phai, _GACH_NGANG_NGAN, co_chu=11)
+
+    ma_de_sach = _sach_xml(ma_de).strip()
+    if ma_de_sach:
+        _them_doan(
+            doc,
+            f"ĐỀ SỐ {ma_de_sach}",
+            co_chu=13,
+            dam=True,
+            can_le=WD_ALIGN_PARAGRAPH.CENTER,
+            khoang_truoc=6.0,
+            khoang_sau=6.0,
+        )
 
 
 def _ve_khung_chu_ky_uneti(doc: Any) -> None:
