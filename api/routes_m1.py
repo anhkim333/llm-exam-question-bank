@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import Annotated, Any
 
-from fastapi import APIRouter, File, Form, HTTPException, UploadFile
+from fastapi import APIRouter, File, Form, HTTPException, Query, UploadFile
 
 from api.schemas import (
     CauHoiPayload,
@@ -18,6 +18,7 @@ from core.clean import (
     ghep_ngu_canh_cau_con,
     tao_ma_bam,
 )
+from core.exam_generation.models import tao_ma_hien_thi
 from core.ingestion import import_data, reader
 from core.sts_processing import sts
 
@@ -81,6 +82,99 @@ def kiem_tra_trung_cau_hoi(payload: KiemTraTrungRequest):
         return kq.to_dict()
     except ValueError as err:
         raise HTTPException(status_code=400, detail=str(err)) from err
+
+
+def _dinh_dang_y_con_kho(con: dict[str, Any], ma_mon: str) -> dict[str, Any]:
+    raw_da = con.get("dap_an")
+    dap_an: dict[str, Any] = raw_da if isinstance(raw_da, dict) else {}
+    raw_lc = dap_an.get("lua_chon")
+    lua_chon: dict[str, Any] = raw_lc if isinstance(raw_lc, dict) else {}
+    return {
+        "ma_cau_hoi": int(con["ma_cau_hoi"]),
+        "ma_hien_thi": tao_ma_hien_thi(con, ma_mon),
+        "ma_cau_cha": con.get("ma_cau_cha"),
+        "thu_tu_y": con.get("thu_tu_y"),
+        "ma_chuong": con.get("ma_chuong"),
+        "thu_tu_chuong": con.get("thu_tu_chuong"),
+        "ten_chuong": str(con.get("ten_chuong") or ""),
+        "ma_muc_do": con.get("ma_muc_do"),
+        "ten_muc_do": str(con.get("ten_muc_do") or ""),
+        "clo": str(con.get("clo") or dap_an.get("clo") or ""),
+        "loai_cau": str(con.get("loai_cau") or dap_an.get("loai_cau") or "ESSAY").upper(),
+        "trong_so": dap_an.get("trong_so"),
+        "noi_dung": str(con.get("noi_dung") or ""),
+        "lua_chon": lua_chon,
+        "dap_an_dung": str(dap_an.get("dap_an_dung") or ""),
+    }
+
+
+def _dinh_dang_don_vi_kho(item: dict[str, Any], ma_mon: str) -> dict[str, Any]:
+    raw_da = item.get("dap_an")
+    dap_an: dict[str, Any] = raw_da if isinstance(raw_da, dict) else {}
+    raw_lc = dap_an.get("lua_chon")
+    lua_chon: dict[str, Any] = raw_lc if isinstance(raw_lc, dict) else {}
+    mon = str(item.get("ma_mon_hoc") or ma_mon).strip().upper()
+    return {
+        "ma_cau_hoi": int(item["ma_cau_hoi"]),
+        "ma_hien_thi": tao_ma_hien_thi(item, mon),
+        "la_nhom": bool(item.get("la_nhom")),
+        "ma_mon_hoc": mon,
+        "ma_chuong": item.get("ma_chuong"),
+        "thu_tu_chuong": item.get("thu_tu_chuong"),
+        "ten_chuong": str(item.get("ten_chuong") or ""),
+        "ma_muc_do": item.get("ma_muc_do"),
+        "ten_muc_do": str(item.get("ten_muc_do") or ""),
+        "clo": str(item.get("clo") or dap_an.get("clo") or ""),
+        "loai_cau": str(item.get("loai_cau") or dap_an.get("loai_cau") or "ESSAY").upper(),
+        "kieu_hien_thi": str(item.get("kieu_hien_thi") or dap_an.get("kieu_hien_thi") or "").lower(),
+        "trong_so": dap_an.get("trong_so"),
+        "noi_dung": str(item.get("noi_dung") or ""),
+        "lua_chon": lua_chon,
+        "dap_an_dung": str(dap_an.get("dap_an_dung") or ""),
+        "ngay_tao": str(item.get("ngay_tao") or ""),
+        "cac_y_con": [
+            _dinh_dang_y_con_kho(c, mon) for c in (item.get("cac_y_con") or [])
+        ],
+    }
+
+
+@router.get("/cau-hoi")
+def danh_sach_cau_hoi(
+    ma_mon_hoc: Annotated[str, Query(min_length=1, max_length=20)],
+    chuong: Annotated[int | None, Query(ge=1)] = None,
+    bloom: Annotated[int | None, Query(ge=1, le=6)] = None,
+    loai_cau: Annotated[str | None, Query(max_length=30)] = None,
+    tu_khoa: Annotated[str | None, Query(max_length=500)] = None,
+    trang: Annotated[int, Query(ge=1)] = 1,
+    kich_thuoc_trang: Annotated[int, Query(ge=1, le=50)] = 20,
+):
+    """Duyệt kho câu hỏi chỉ-đọc theo trang ở cấp đơn vị gốc, kèm đủ ý con của nhóm Cha–Con."""
+    ma_mon = ma_mon_hoc.strip().upper()
+    if not ma_mon:
+        raise HTTPException(status_code=400, detail="Mã học phần không được để trống.")
+    try:
+        kq = db.list_questions(
+            ma_mon,
+            ma_chuong=chuong,
+            bloom=bloom,
+            loai_cau=loai_cau,
+            tu_khoa=tu_khoa,
+            trang=trang,
+            kich_thuoc_trang=kich_thuoc_trang,
+        )
+    except ValueError as err:
+        raise HTTPException(status_code=400, detail=str(err)) from err
+
+    return {
+        "tong_don_vi": kq["tong_don_vi"],
+        "tong_cau_hoi": kq["tong_cau_hoi"],
+        "trang": kq["trang"],
+        "kich_thuoc_trang": kq["kich_thuoc_trang"],
+        "tong_trang": kq["tong_trang"],
+        "danh_sach": [
+            _dinh_dang_don_vi_kho(item, ma_mon) for item in kq["danh_sach"]
+        ],
+    }
 
 
 @router.post("/cau-hoi", status_code=201)

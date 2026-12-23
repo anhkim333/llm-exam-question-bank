@@ -2,7 +2,7 @@
   'use strict';
 
   const API_BASE = 'http://127.0.0.1:8000';
-  const state = { courses: [], chapters: [], selectedCourse: '' };
+  const state = { courses: [], chapters: [], blooms: [], selectedCourse: '' };
   const listeners = [];
 
   const $ = (id) => document.getElementById(id);
@@ -137,6 +137,7 @@
     $('total-questions').textContent = `${overview.tong_cau_hoi ?? 0} câu`;
     state.courses = catalog.mon_hoc || [];
     state.chapters = catalog.chuong || [];
+    state.blooms = catalog.bloom || [];
 
     const sel = $('course-select');
     if (!state.courses.length) {

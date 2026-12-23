@@ -73,6 +73,12 @@
     if (!state.selectedCourse) return toast('Hãy chọn một học phần trước.', 'err');
     const noi_dung = $('s-query').value.trim();
     if (!noi_dung) return toast('Nhập từ khóa tìm kiếm trước.', 'err');
+    if (!/[\p{L}\p{N}]/u.test(noi_dung)) {
+      $('s-meta').textContent = 'Cần thêm chữ hoặc số';
+      $('s-results').innerHTML =
+        '<div class="alert alert-warn">Tìm kiếm ngữ nghĩa cần có chữ hoặc số đi kèm ký hiệu (ví dụ: <b>P ∧ Q</b>, <b>O(n²)</b>). Nếu muốn lọc theo ký hiệu đơn lẻ, hãy dùng <b>Kho câu hỏi</b> ở Module 1.</div>';
+      return;
+    }
 
     const targetCourse = state.selectedCourse;
     const btn = $('btn-run-search');

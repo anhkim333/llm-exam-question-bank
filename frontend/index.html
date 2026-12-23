@@ -36,6 +36,7 @@
         <div class="tabs">
           <button class="tab-btn is-active" type="button" data-m1tab="manual">Nhập từng câu</button>
           <button class="tab-btn" type="button" data-m1tab="import">Nhập từ Excel / Word</button>
+          <button class="tab-btn" type="button" data-m1tab="bank">Kho câu hỏi</button>
         </div>
 
         <!-- Tab 1A: Nhập tay -->
@@ -204,9 +205,65 @@
             </div>
           </div>
         </div>
+
+        <!-- Tab 1C: Kho câu hỏi (chỉ-đọc) -->
+        <div id="m1-bank" class="stack is-hidden">
+          <form id="bank-filter-form" class="stack-sm">
+            <div class="bank-filter-grid">
+              <label class="field">
+                <span>Chương / Chủ đề</span>
+                <select id="bank-chapter" class="ctrl">
+                  <option value="">Tất cả chương</option>
+                </select>
+              </label>
+              <label class="field">
+                <span>Mức độ Bloom</span>
+                <select id="bank-bloom" class="ctrl">
+                  <option value="">Tất cả mức</option>
+                </select>
+              </label>
+              <label class="field">
+                <span>Loại câu hỏi</span>
+                <select id="bank-type" class="ctrl">
+                  <option value="">Tất cả loại</option>
+                  <option value="MCQ">Trắc nghiệm (đơn / nhiều ý)</option>
+                  <option value="GROUP_MCQ">Trắc nghiệm chùm</option>
+                  <option value="ESSAY">Tự luận đơn</option>
+                  <option value="GROUP_ESSAY_NHIEU_Y">Tự luận nhiều ý (a, b, c)</option>
+                  <option value="GROUP_ESSAY_CHUM">Tự luận chùm</option>
+                </select>
+              </label>
+            </div>
+
+            <div class="field">
+              <div class="field-head">
+                <label for="bank-keyword" class="field-label">Lọc từ khóa hoặc ký hiệu (tìm chính xác trên kho)</label>
+                <button class="sym-btn" type="button" data-sym-target="bank-keyword" title="Chèn ký tự Toán – CNTT" aria-label="Chèn ký tự Toán – CNTT">&sum;</button>
+              </div>
+              <div class="bank-kw-row">
+                <input id="bank-keyword" class="ctrl" type="search" maxlength="500" placeholder="Ví dụ: QuickSort, ⋈, ≤, ∧..." />
+                <button id="btn-bank-filter" class="btn btn-primary" type="submit">Lọc</button>
+                <button id="btn-bank-reset" class="btn btn-quiet" type="button">Đặt lại</button>
+              </div>
+            </div>
+          </form>
+
+          <div class="summary-bar">
+            <span id="bank-summary" class="muted">Chưa tải dữ liệu</span>
+            <label class="check-row"><input id="bank-show-ans" type="checkbox" /> <span>Hiện đáp án &amp; hướng dẫn chấm</span></label>
+          </div>
+
+          <div id="bank-list" class="stack-sm"></div>
+
+          <div id="bank-pager" class="row-between wrap is-hidden">
+            <button id="btn-bank-prev" class="btn btn-outline btn-sm" type="button">&larr; Trước</button>
+            <span id="bank-page-info" class="muted small-text">Trang 1 / 1</span>
+            <button id="btn-bank-next" class="btn btn-outline btn-sm" type="button">Sau &rarr;</button>
+          </div>
+        </div>
       </div>
 
-      <aside class="card side-sticky">
+      <aside id="m1-sts-aside" class="card side-sticky">
         <div class="card-head">
           <h2>Kết quả kiểm tra trùng lặp</h2>
           <span id="sts-meta" class="muted">Chưa kiểm tra</span>
@@ -387,6 +444,7 @@
 
   <script src="js/api.js" defer></script>
   <script src="js/m1.js" defer></script>
+  <script src="js/m1_bank.js" defer></script>
   <script src="js/m2.js" defer></script>
   <script src="js/m3.js" defer></script>
 </body>

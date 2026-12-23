@@ -18,9 +18,23 @@ MAX_TEN_CHUONG = 200
 DEFAULT_HNSW_EF_SEARCH = 100
 MAX_HNSW_EF_SEARCH = 1000
 _LOAI_CAU_CHA = ("GROUP_ESSAY", "GROUP_MCQ")
+_LOAI_CAU_LOC_HOP_LE = {
+    "MCQ",
+    "ESSAY",
+    "GROUP_MCQ",
+    "GROUP_ESSAY",
+    "GROUP_ESSAY_NHIEU_Y",
+    "GROUP_ESSAY_CHUM",
+}
 _DIEU_KIEN_KHONG_PHAI_CHA = (
     "UPPER(COALESCE(ch.dap_an->>'loai_cau', 'ESSAY')) NOT IN ('GROUP_ESSAY', 'GROUP_MCQ')"
 )
+
+
+def _escape_ilike(tu_khoa: str) -> str:
+    """Escape các ký tự đại diện của SQL ILIKE (\\, %, _) trước khi bọc %...%."""
+    da_thoat = tu_khoa.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+    return f"%{da_thoat}%"
 
 
 def _chuan_ma_mon(ma_mon_hoc: str | None) -> str:
@@ -1136,3 +1150,263 @@ def create_subject(
         raise
 
     return {"ma_mon_hoc": ma, "ten_mon_hoc": ten, "so_cau": 0}
+
+
+def list_questions(
+    ma_mon_hoc: str,
+    *,
+    ma_chuong: int | None = None,
+    bloom: int | None = None,
+    loai_cau: str | None = None,
+    tu_khoa: str | None = None,
+    trang: int = 1,
+    kich_thuoc_trang: int = 20,
+) -> dict:
+    """Liệt kê câu hỏi theo trang ở cấp đơn vị gốc (câu đơn + đề dẫn Cha), kèm đủ ý con."""
+    ma_mon = _chuan_ma_mon(ma_mon_hoc)
+    if not ma_mon:
+        raise ValueError("Thiếu mã học phần.")
+
+    so_trang = int(trang)
+    if so_trang < 1:
+        raise ValueError("trang phải lớn hơn hoặc bằng 1.")
+
+    kich_thuoc = int(kich_thuoc_trang)
+    if not (1 <= kich_thuoc <= 50):
+        raise ValueError("kich_thuoc_trang phải nằm trong khoảng 1..50.")
+
+    if ma_chuong is not None and int(ma_chuong) < 1:
+        raise ValueError("ma_chuong phải lớn hơn hoặc bằng 1.")
+    if bloom is not None and not (1 <= int(bloom) <= 6):
+        raise ValueError("bloom phải nằm trong khoảng 1..6.")
+
+    loai_chuan = str(loai_cau or "").strip().upper()
+    if loai_chuan and loai_chuan not in _LOAI_CAU_LOC_HOP_LE:
+        raise ValueError(
+            "loai_cau chỉ chấp nhận MCQ, ESSAY, GROUP_MCQ, GROUP_ESSAY, "
+            "GROUP_ESSAY_NHIEU_Y hoặc GROUP_ESSAY_CHUM."
+        )
+
+    where_clauses = [
+        "c.ma_mon_hoc = %s",
+        "ch.trang_thai = TRUE",
+        "ch.ma_cau_cha IS NULL",
+    ]
+    params: list = [ma_mon]
+
+    if loai_chuan == "MCQ":
+        where_clauses.append("UPPER(COALESCE(ch.dap_an->>'loai_cau', 'ESSAY')) = 'MCQ'")
+    elif loai_chuan == "ESSAY":
+        where_clauses.append("UPPER(COALESCE(ch.dap_an->>'loai_cau', 'ESSAY')) = 'ESSAY'")
+    elif loai_chuan == "GROUP_MCQ":
+        where_clauses.append("UPPER(COALESCE(ch.dap_an->>'loai_cau', '')) = 'GROUP_MCQ'")
+    elif loai_chuan == "GROUP_ESSAY":
+        where_clauses.append("UPPER(COALESCE(ch.dap_an->>'loai_cau', '')) = 'GROUP_ESSAY'")
+    elif loai_chuan == "GROUP_ESSAY_NHIEU_Y":
+        where_clauses.append("UPPER(COALESCE(ch.dap_an->>'loai_cau', '')) = 'GROUP_ESSAY'")
+        where_clauses.append("LOWER(COALESCE(ch.dap_an->>'kieu_hien_thi', '')) <> 'chum'")
+    elif loai_chuan == "GROUP_ESSAY_CHUM":
+        where_clauses.append("UPPER(COALESCE(ch.dap_an->>'loai_cau', '')) = 'GROUP_ESSAY'")
+        where_clauses.append("LOWER(COALESCE(ch.dap_an->>'kieu_hien_thi', '')) = 'chum'")
+
+    if ma_chuong is not None:
+        ch_id = int(ma_chuong)
+        where_clauses.append(
+            """(
+                ch.ma_chuong = %s
+                OR EXISTS (
+                    SELECT 1 FROM cau_hoi con
+                    WHERE con.ma_cau_cha = ch.ma_cau_hoi
+                      AND con.trang_thai = TRUE
+                      AND con.ma_chuong = %s
+                )
+            )"""
+        )
+        params.extend([ch_id, ch_id])
+
+    if bloom is not None:
+        b_id = int(bloom)
+        where_clauses.append(
+            """(
+                (UPPER(COALESCE(ch.dap_an->>'loai_cau', 'ESSAY')) NOT IN ('GROUP_ESSAY', 'GROUP_MCQ') AND ch.ma_muc_do = %s)
+                OR (
+                    UPPER(COALESCE(ch.dap_an->>'loai_cau', 'ESSAY')) IN ('GROUP_ESSAY', 'GROUP_MCQ') AND EXISTS (
+                        SELECT 1 FROM cau_hoi con
+                        WHERE con.ma_cau_cha = ch.ma_cau_hoi
+                          AND con.trang_thai = TRUE
+                          AND con.ma_muc_do = %s
+                    )
+                )
+            )"""
+        )
+        params.extend([b_id, b_id])
+
+    tu_khoa_sach = str(tu_khoa or "").strip()
+    if tu_khoa_sach:
+        mau_ilike = _escape_ilike(tu_khoa_sach)
+        where_clauses.append(
+            """(
+                ch.noi_dung ILIKE %s ESCAPE '\\'
+                OR EXISTS (
+                    SELECT 1 FROM cau_hoi con
+                    WHERE con.ma_cau_cha = ch.ma_cau_hoi
+                      AND con.trang_thai = TRUE
+                      AND con.noi_dung ILIKE %s ESCAPE '\\'
+                )
+            )"""
+        )
+        params.extend([mau_ilike, mau_ilike])
+
+    where_sql = " AND ".join(where_clauses)
+    offset = (so_trang - 1) * kich_thuoc
+
+    with _db_cursor() as cur:
+        cur.execute(
+            f"""
+            SELECT
+                COUNT(*) AS tong_don_vi,
+                COALESCE(SUM(
+                    CASE
+                        WHEN UPPER(COALESCE(ch.dap_an->>'loai_cau', 'ESSAY')) IN ('GROUP_ESSAY', 'GROUP_MCQ')
+                        THEN (
+                            SELECT COUNT(*)
+                            FROM cau_hoi con
+                            WHERE con.ma_cau_cha = ch.ma_cau_hoi AND con.trang_thai = TRUE
+                        )
+                        ELSE 1
+                    END
+                ), 0) AS tong_cau_hoi
+            FROM cau_hoi ch
+            JOIN chuong c ON ch.ma_chuong = c.ma_chuong
+            WHERE {where_sql}
+            """,
+            params,
+        )
+        count_row = cur.fetchone()
+        tong_don_vi = int(count_row[0]) if count_row and count_row[0] is not None else 0
+        tong_cau_hoi = int(count_row[1]) if count_row and count_row[1] is not None else 0
+        tong_trang = math.ceil(tong_don_vi / kich_thuoc) if tong_don_vi > 0 else 0
+
+        if tong_don_vi == 0 or offset >= tong_don_vi:
+            return {
+                "tong_don_vi": tong_don_vi,
+                "tong_cau_hoi": tong_cau_hoi,
+                "trang": so_trang,
+                "kich_thuoc_trang": kich_thuoc,
+                "tong_trang": tong_trang,
+                "danh_sach": [],
+            }
+
+        cur.execute(
+            f"""
+            SELECT
+                ch.ma_cau_hoi,
+                c.ma_mon_hoc,
+                ch.ma_chuong,
+                c.thu_tu AS thu_tu_chuong,
+                COALESCE(c.ten_chuong, '') AS ten_chuong,
+                ch.ma_muc_do,
+                COALESCE(b.ten_muc_do, '') AS ten_muc_do,
+                COALESCE(ch.dap_an->>'clo', '') AS clo,
+                UPPER(COALESCE(ch.dap_an->>'loai_cau', 'ESSAY')) AS loai_cau,
+                LOWER(COALESCE(ch.dap_an->>'kieu_hien_thi', '')) AS kieu_hien_thi,
+                ch.noi_dung,
+                ch.dap_an,
+                ch.ngay_tao
+            FROM cau_hoi ch
+            JOIN chuong c ON ch.ma_chuong = c.ma_chuong
+            LEFT JOIN muc_do_bloom b ON ch.ma_muc_do = b.ma_muc_do
+            WHERE {where_sql}
+            ORDER BY ch.ma_cau_hoi DESC
+            LIMIT %s OFFSET %s
+            """,
+            [*params, kich_thuoc, offset],
+        )
+        root_rows = cur.fetchall()
+
+        danh_sach: list[dict] = []
+        parent_ids: list[int] = []
+        for r in root_rows:
+            loai = (r[8] or "ESSAY").upper()
+            la_nhom = loai in _LOAI_CAU_CHA
+            ma_id = int(r[0])
+            if la_nhom:
+                parent_ids.append(ma_id)
+            danh_sach.append(
+                {
+                    "ma_cau_hoi": ma_id,
+                    "la_nhom": la_nhom,
+                    "ma_mon_hoc": r[1] or ma_mon,
+                    "ma_chuong": int(r[2]),
+                    "thu_tu_chuong": int(r[3]),
+                    "ten_chuong": r[4] or "",
+                    "ma_muc_do": int(r[5]) if r[5] is not None else None,
+                    "ten_muc_do": r[6] or "",
+                    "clo": r[7] or "",
+                    "loai_cau": loai,
+                    "kieu_hien_thi": (r[9] or "").lower(),
+                    "noi_dung": r[10],
+                    "dap_an": r[11] if isinstance(r[11], dict) else {},
+                    "ngay_tao": r[12].isoformat() if hasattr(r[12], "isoformat") else str(r[12] or ""),
+                    "cac_y_con": [],
+                }
+            )
+
+        if parent_ids:
+            cur.execute(
+                """
+                SELECT
+                    con.ma_cau_hoi,
+                    con.ma_cau_cha,
+                    con.thu_tu_y,
+                    c.ma_mon_hoc,
+                    con.ma_chuong,
+                    c.thu_tu AS thu_tu_chuong,
+                    COALESCE(c.ten_chuong, '') AS ten_chuong,
+                    con.ma_muc_do,
+                    COALESCE(b.ten_muc_do, '') AS ten_muc_do,
+                    COALESCE(con.dap_an->>'clo', '') AS clo,
+                    UPPER(COALESCE(con.dap_an->>'loai_cau', 'ESSAY')) AS loai_cau,
+                    con.noi_dung,
+                    con.dap_an
+                FROM cau_hoi con
+                JOIN chuong c ON con.ma_chuong = c.ma_chuong
+                LEFT JOIN muc_do_bloom b ON con.ma_muc_do = b.ma_muc_do
+                WHERE con.ma_cau_cha = ANY(%s)
+                  AND con.trang_thai = TRUE
+                ORDER BY con.ma_cau_cha ASC, COALESCE(con.thu_tu_y, 0) ASC, con.ma_cau_hoi ASC
+                """,
+                (parent_ids,),
+            )
+            con_theo_cha: dict[int, list[dict]] = {}
+            for r in cur.fetchall():
+                cha_id = int(r[1])
+                con_theo_cha.setdefault(cha_id, []).append(
+                    {
+                        "ma_cau_hoi": int(r[0]),
+                        "ma_cau_cha": cha_id,
+                        "thu_tu_y": int(r[2]) if r[2] is not None else None,
+                        "ma_mon_hoc": r[3] or ma_mon,
+                        "ma_chuong": int(r[4]),
+                        "thu_tu_chuong": int(r[5]),
+                        "ten_chuong": r[6] or "",
+                        "ma_muc_do": int(r[7]) if r[7] is not None else None,
+                        "ten_muc_do": r[8] or "",
+                        "clo": r[9] or "",
+                        "loai_cau": (r[10] or "ESSAY").upper(),
+                        "noi_dung": r[11],
+                        "dap_an": r[12] if isinstance(r[12], dict) else {},
+                    }
+                )
+            for item in danh_sach:
+                if item["la_nhom"]:
+                    item["cac_y_con"] = con_theo_cha.get(item["ma_cau_hoi"], [])
+
+    return {
+        "tong_don_vi": tong_don_vi,
+        "tong_cau_hoi": tong_cau_hoi,
+        "trang": so_trang,
+        "kich_thuoc_trang": kich_thuoc,
+        "tong_trang": tong_trang,
+        "danh_sach": danh_sach,
+    }

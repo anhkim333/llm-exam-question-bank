@@ -1101,6 +1101,318 @@ def test_import_excel_kieu_hien_thi_chum_va_luu_ca_hai_truong_hop_co_va_khong_co
     assert con_tao_moi[1]["ma_cau_cha"] == cha_tao_moi[0]["ma_cau_hoi"]
 
 
+def test_db_list_questions_phan_trang_don_vi_goc_va_nap_du_y_con(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    cur = _FakeCursor(
+        fetchone_values=[(5, 7)],
+        fetchall_values=[
+            [
+                (
+                    20,
+                    "DSA",
+                    1,
+                    1,
+                    "Chương 1",
+                    2,
+                    "Thông hiểu",
+                    "CLO1",
+                    "MCQ",
+                    "",
+                    "Cho các nhận định:\nI. A\nII. B\nChọn đáp án đúng?",
+                    {
+                        "loai_cau": "MCQ",
+                        "clo": "CLO1",
+                        "dap_an_dung": "B",
+                        "lua_chon": {"A": "I", "B": "II", "C": "I và II", "D": "Không có"},
+                    },
+                    "2026-01-02T00:00:00+00:00",
+                ),
+                (
+                    10,
+                    "DSA",
+                    2,
+                    2,
+                    "Chương 2",
+                    1,
+                    "Nhận biết",
+                    "",
+                    "GROUP_ESSAY",
+                    "chum",
+                    "Cho lược đồ CSDL thư viện UNETI:",
+                    {"loai_cau": "GROUP_ESSAY", "kieu_hien_thi": "chum"},
+                    "2026-01-01T00:00:00+00:00",
+                ),
+            ],
+            [
+                (
+                    11,
+                    10,
+                    1,
+                    "DSA",
+                    2,
+                    2,
+                    "Chương 2",
+                    3,
+                    "Vận dụng",
+                    "CLO2",
+                    "ESSAY",
+                    "Viết truy vấn đại số quan hệ dùng ⋈.",
+                    {"loai_cau": "ESSAY", "clo": "CLO2", "dap_an_dung": "R ⋈ S", "trong_so": 1.5},
+                ),
+                (
+                    12,
+                    10,
+                    2,
+                    "DSA",
+                    2,
+                    2,
+                    "Chương 2",
+                    4,
+                    "Vận dụng cao",
+                    "CLO3",
+                    "ESSAY",
+                    "Tối ưu câu truy vấn trên.",
+                    {"loai_cau": "ESSAY", "clo": "CLO3", "dap_an_dung": "Tạo chỉ mục"},
+                ),
+            ],
+        ],
+    )
+    _patch_cursor(monkeypatch, cur)
+
+    kq = db.list_questions("  dsa ", trang=2, kich_thuoc_trang=2)
+    assert len(cur.calls) == 3
+
+    sql_count, params_count = cur.calls[0]
+    assert "ch.ma_cau_cha IS NULL" in sql_count
+    assert params_count == ["DSA"]
+
+    sql_page, params_page = cur.calls[1]
+    assert "ch.ma_cau_cha IS NULL" in sql_page
+    assert "ORDER BY ch.ma_cau_hoi DESC" in sql_page
+    assert "LIMIT %s OFFSET %s" in sql_page
+    assert params_page == ["DSA", 2, 2]
+
+    sql_children, params_children = cur.calls[2]
+    assert "con.ma_cau_cha = ANY(%s)" in sql_children
+    assert "thu_tu_y" in sql_children
+    assert params_children == ([10],)
+
+    assert kq["tong_don_vi"] == 5
+    assert kq["tong_cau_hoi"] == 7
+    assert kq["trang"] == 2
+    assert kq["kich_thuoc_trang"] == 2
+    assert kq["tong_trang"] == 3
+    assert len(kq["danh_sach"]) == 2
+
+    don = kq["danh_sach"][0]
+    assert don["ma_cau_hoi"] == 20
+    assert don["la_nhom"] is False
+    assert don["noi_dung"] == "Cho các nhận định:\nI. A\nII. B\nChọn đáp án đúng?"
+    assert don["cac_y_con"] == []
+
+    nhom = kq["danh_sach"][1]
+    assert nhom["ma_cau_hoi"] == 10
+    assert nhom["la_nhom"] is True
+    assert nhom["loai_cau"] == "GROUP_ESSAY"
+    assert nhom["kieu_hien_thi"] == "chum"
+    assert [c["ma_cau_hoi"] for c in nhom["cac_y_con"]] == [11, 12]
+    assert [c["thu_tu_y"] for c in nhom["cac_y_con"]] == [1, 2]
+
+    cur_rong = _FakeCursor(fetchone_values=[(0, 0)])
+    _patch_cursor(monkeypatch, cur_rong)
+    kq_rong = db.list_questions("DSA")
+    assert len(cur_rong.calls) == 1
+    assert kq_rong["tong_don_vi"] == 0
+    assert kq_rong["tong_cau_hoi"] == 0
+    assert kq_rong["tong_trang"] == 0
+    assert kq_rong["danh_sach"] == []
+
+
+def test_db_list_questions_loc_loai_cau_tach_group_essay_nhieu_y_va_chum(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    cac_loai = [
+        ("mcq", "= 'MCQ'", None),
+        ("ESSAY", "= 'ESSAY'", None),
+        ("GROUP_MCQ", "= 'GROUP_MCQ'", None),
+        ("GROUP_ESSAY", "= 'GROUP_ESSAY'", None),
+        ("GROUP_ESSAY_NHIEU_Y", "= 'GROUP_ESSAY'", "<> 'chum'"),
+        ("group_essay_chum", "= 'GROUP_ESSAY'", "= 'chum'"),
+    ]
+    for loai_vao, ky_vong_loai, ky_vong_kieu in cac_loai:
+        cur = _FakeCursor(fetchone_values=[(0, 0)])
+        _patch_cursor(monkeypatch, cur)
+        db.list_questions("DSA", loai_cau=loai_vao)
+        sql_count = cur.calls[0][0]
+        assert ky_vong_loai in sql_count
+        if ky_vong_kieu is None:
+            assert "kieu_hien_thi" not in sql_count
+        else:
+            assert "kieu_hien_thi" in sql_count
+            assert ky_vong_kieu in sql_count
+
+    cur_loi = _FakeCursor()
+    _patch_cursor(monkeypatch, cur_loi)
+    with pytest.raises(ValueError, match="loai_cau"):
+        db.list_questions("DSA", loai_cau="KHONG_HOP_LE")
+    assert cur_loi.calls == []
+
+
+def test_db_list_questions_loc_bloom_chuong_va_tu_khoa_ky_hieu_tran_escape_ilike(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    cur_sym = _FakeCursor(fetchone_values=[(0, 0)])
+    _patch_cursor(monkeypatch, cur_sym)
+    db.list_questions("DSA", ma_chuong=2, bloom=3, tu_khoa="⋈")
+
+    sql_sym, params_sym = cur_sym.calls[0]
+    # Quy tắc Bloom chuẩn trên khối Cha-Con:
+    # Câu đơn lọc ch.ma_muc_do = %s; dòng Cha CHỈ lọc qua EXISTS trên ý con (không lấy ch.ma_muc_do của dòng Cha)
+    assert "NOT IN ('GROUP_ESSAY', 'GROUP_MCQ') AND ch.ma_muc_do = %s" in sql_sym
+    assert "IN ('GROUP_ESSAY', 'GROUP_MCQ') AND EXISTS" in sql_sym
+    assert "con.ma_muc_do = %s" in sql_sym
+    assert "ch.ma_chuong = %s" in sql_sym
+    assert "con.ma_chuong = %s" in sql_sym
+    assert "ILIKE %s ESCAPE '\\'" in sql_sym
+    assert "con.noi_dung ILIKE %s ESCAPE '\\'" in sql_sym
+    assert params_sym == ["DSA", 2, 2, 3, 3, "%⋈%", "%⋈%"]
+
+    cur_esc = _FakeCursor(fetchone_values=[(0, 0)])
+    _patch_cursor(monkeypatch, cur_esc)
+    db.list_questions("DSA", tu_khoa="100% O(n_1)\\x")
+    _, params_esc = cur_esc.calls[0]
+    assert params_esc == ["DSA", "%100\\% O(n\\_1)\\\\x%", "%100\\% O(n\\_1)\\\\x%"]
+
+
+def test_api_get_cau_hoi_tra_json_chuan_va_kiem_tra_bien_tham_so(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from fastapi.testclient import TestClient
+
+    from api import main as main_mod
+    from api import routes_m1
+
+    client = TestClient(main_mod.app, raise_server_exceptions=False)
+
+    assert client.get("/api/cau-hoi").status_code == 422
+    assert client.get("/api/cau-hoi?ma_mon_hoc=DSA&kich_thuoc_trang=51").status_code == 422
+    assert client.get("/api/cau-hoi?ma_mon_hoc=DSA&trang=0").status_code == 422
+    assert client.get("/api/cau-hoi?ma_mon_hoc=DSA&bloom=7").status_code == 422
+    assert client.get("/api/cau-hoi?ma_mon_hoc=%20%20%20").status_code == 400
+
+    ghi_nhan: dict[str, Any] = {}
+
+    def _fake_list_questions(ma_mon_hoc: str, **kw: Any) -> dict[str, Any]:
+        ghi_nhan.update({"ma_mon_hoc": ma_mon_hoc, **kw})
+        if kw.get("loai_cau") == "SAI":
+            raise ValueError("loai_cau không hợp lệ.")
+        return {
+            "tong_don_vi": 2,
+            "tong_cau_hoi": 3,
+            "trang": 1,
+            "kich_thuoc_trang": 20,
+            "tong_trang": 1,
+            "danh_sach": [
+                {
+                    "ma_cau_hoi": 20,
+                    "la_nhom": False,
+                    "ma_mon_hoc": "DSA",
+                    "ma_chuong": 1,
+                    "thu_tu_chuong": 1,
+                    "ten_chuong": "Chương 1",
+                    "ma_muc_do": 2,
+                    "ten_muc_do": "Thông hiểu",
+                    "clo": "CLO1",
+                    "loai_cau": "MCQ",
+                    "kieu_hien_thi": "",
+                    "noi_dung": "Dòng 1\nDòng 2",
+                    "dap_an": {
+                        "loai_cau": "MCQ",
+                        "clo": "CLO1",
+                        "dap_an_dung": "A",
+                        "lua_chon": {"A": "Đúng", "B": "Sai", "C": "Khác", "D": "Cả hai"},
+                        "trong_so": 1.0,
+                    },
+                    "ngay_tao": "2026-01-02T00:00:00+00:00",
+                    "cac_y_con": [],
+                },
+                {
+                    "ma_cau_hoi": 10,
+                    "la_nhom": True,
+                    "ma_mon_hoc": "DSA",
+                    "ma_chuong": 2,
+                    "thu_tu_chuong": 2,
+                    "ten_chuong": "Chương 2",
+                    "ma_muc_do": 1,
+                    "ten_muc_do": "Nhận biết",
+                    "clo": "",
+                    "loai_cau": "GROUP_ESSAY",
+                    "kieu_hien_thi": "chum",
+                    "noi_dung": "Đề dẫn chùm",
+                    "dap_an": {"loai_cau": "GROUP_ESSAY", "kieu_hien_thi": "chum"},
+                    "ngay_tao": "2026-01-01T00:00:00+00:00",
+                    "cac_y_con": [
+                        {
+                            "ma_cau_hoi": 11,
+                            "ma_cau_cha": 10,
+                            "thu_tu_y": 1,
+                            "ma_mon_hoc": "DSA",
+                            "ma_chuong": 2,
+                            "thu_tu_chuong": 2,
+                            "ten_chuong": "Chương 2",
+                            "ma_muc_do": 3,
+                            "ten_muc_do": "Vận dụng",
+                            "clo": "CLO2",
+                            "loai_cau": "ESSAY",
+                            "noi_dung": "Ý 1 dùng ∧",
+                            "dap_an": {"loai_cau": "ESSAY", "dap_an_dung": "HD 1", "ma_cau_hoi_excel": "EX-01"},
+                        },
+                        {
+                            "ma_cau_hoi": 12,
+                            "ma_cau_cha": 10,
+                            "thu_tu_y": 2,
+                            "ma_mon_hoc": "DSA",
+                            "ma_chuong": 2,
+                            "thu_tu_chuong": 2,
+                            "ten_chuong": "Chương 2",
+                            "ma_muc_do": 4,
+                            "ten_muc_do": "Vận dụng cao",
+                            "clo": "CLO3",
+                            "loai_cau": "ESSAY",
+                            "noi_dung": "Ý 2",
+                            "dap_an": {"loai_cau": "ESSAY", "dap_an_dung": "HD 2"},
+                        },
+                    ],
+                },
+            ],
+        }
+
+    monkeypatch.setattr(routes_m1.db, "list_questions", _fake_list_questions, raising=False)
+
+    r_bad = client.get("/api/cau-hoi?ma_mon_hoc=DSA&loai_cau=SAI")
+    assert r_bad.status_code == 400
+
+    r_ok = client.get("/api/cau-hoi?ma_mon_hoc=DSA&chuong=2&bloom=3&loai_cau=GROUP_ESSAY_CHUM&tu_khoa=%E2%88%A7")
+    assert r_ok.status_code == 200
+    assert ghi_nhan["ma_chuong"] == 2
+    assert ghi_nhan["bloom"] == 3
+    assert ghi_nhan["loai_cau"] == "GROUP_ESSAY_CHUM"
+    assert ghi_nhan["tu_khoa"] == "∧"
+
+    data = r_ok.json()
+    assert data["tong_don_vi"] == 2
+    assert data["tong_cau_hoi"] == 3
+    assert data["tong_trang"] == 1
+    assert data["danh_sach"][0]["ma_hien_thi"] == "DSA-0020"
+    assert data["danh_sach"][0]["lua_chon"]["A"] == "Đúng"
+    assert data["danh_sach"][0]["dap_an_dung"] == "A"
+    assert data["danh_sach"][1]["kieu_hien_thi"] == "chum"
+    assert data["danh_sach"][1]["cac_y_con"][0]["ma_hien_thi"] == "EX-01"
+    assert data["danh_sach"][1]["cac_y_con"][1]["ma_hien_thi"] == "DSA-0012"
+
+
+
 
 
 

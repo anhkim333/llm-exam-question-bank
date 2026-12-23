@@ -604,6 +604,10 @@
       document.querySelectorAll('[data-m1tab]').forEach((x) => x.classList.toggle('is-active', x.dataset.m1tab === t));
       $('m1-manual').classList.toggle('is-hidden', t !== 'manual');
       $('m1-import').classList.toggle('is-hidden', t !== 'import');
+      $('m1-bank')?.classList.toggle('is-hidden', t !== 'bank');
+      $('m1-sts-aside')?.classList.toggle('is-hidden', t === 'bank');
+      $('view-m1')?.classList.toggle('grid-1', t === 'bank');
+      document.dispatchEvent(new CustomEvent('sqb:m1tab', { detail: { tab: t } }));
     }));
 
     document.querySelectorAll('input[name="q-base-type"]').forEach((r) => r.addEventListener('change', (e) => {
