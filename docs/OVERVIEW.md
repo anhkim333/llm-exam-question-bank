@@ -50,7 +50,7 @@ flowchart LR
     K -->|Không| M[Giữ TRUNG]
 ```
 
-Hai ngưỡng `0.85` và `0.65` là giá trị mặc định trong `sts.py`. Với ý con của câu hỏi nhiều ý (`ma_cau_cha IS NOT NULL`), hệ thống ghép ngữ cảnh `[Nội dung Cha] + "\n" + [Nội dung Con]` lúc tính mã băm và mã hóa vector (vẫn lưu nguyên văn riêng từng dòng trong CSDL). Cosine không phải xác suất trùng; trường `phan_tram_tuong_dong` chỉ là giá trị cosine nhân 100 để tiện hiển thị.
+Hai ngưỡng `0.85` và `0.65` là giá trị mặc định trong `sts.py`. Với ý con của câu hỏi nhiều ý (`ma_cau_cha IS NOT NULL`), hệ thống ghép ngữ cảnh 1 dòng đặt câu con lên trước `[Nội dung Con] | [Nội dung Cha]` lúc tính mã băm và mã hóa vector (để không bị cắt câu con khi đề dẫn dài, đồng thời vẫn lưu nguyên văn có bảo toàn `\n` ở CSDL). Khi kiểm tra trùng, hệ thống bỏ qua anh em cùng `ma_cau_cha_bo_qua`, chấm lại trên riêng phần nội dung Con nếu trùng nguyên văn đề dẫn Cha, và áp hậu kiểm `canh_bao_ngu_canh_cha` để phân biệt 2 câu con giống lời hỏi nhưng khác đề dẫn Cha. Cosine không phải xác suất trùng; trường `phan_tram_tuong_dong` chỉ là giá trị cosine nhân 100 để tiện hiển thị.
 
 Ví dụ yêu cầu gửi tới `POST /api/cau-hoi/kiem-tra-trung` (mặc định `top_k=10`, `ghi_log=true`):
 
@@ -271,8 +271,8 @@ Tổng cộng **16 endpoints** (chi tiết schema xem tại Swagger `/docs` ho�
 | 2 | GET | `/api/tong-quan` | Tổng số câu hỏi, số học phần | | 200 |
 | 3 | GET | `/api/danh-muc` | Danh sách học phần, chương, Bloom | `ma_mon_hoc` | 200 |
 | 4 | POST | `/api/mon-hoc` | Thêm học phần mới | `ma_mon_hoc`, `ten_mon_hoc`, `mo_ta` | 201 |
-| 5 | POST | `/api/cau-hoi/kiem-tra-trung` | Kiểm tra trùng lặp STS | `noi_dung`, `ma_mon_hoc`, `top_k` (=10), `ghi_log` (=true), `dap_an_dung_noi_dung` | 200 |
-| 6 | POST | `/api/cau-hoi` | Lưu một câu hỏi | `ma_mon_hoc`, `noi_dung`, `chuong`, `bloom`, `loai_cau`, `lua_chon`, `dap_an` | 201 *(kèm `TRUNG_HASH` nếu đã tồn tại)* |
+| 5 | POST | `/api/cau-hoi/kiem-tra-trung` | Kiểm tra trùng lặp STS | `noi_dung`, `ma_mon_hoc`, `noi_dung_cha`, `ma_cau_cha_bo_qua`, `top_k` (=10), `ghi_log` (=true), `dap_an_dung_noi_dung` | 200 |
+| 6 | POST | `/api/cau-hoi` | Lưu một câu hỏi (đơn hoặc nhóm Cha–Con trong 1 transaction) | `ma_mon_hoc`, `noi_dung`, `chuong`, `bloom`, `loai_cau`, `kieu_hien_thi`, `lua_chon`, `dap_an`, `cac_y_con` | 201 *(kèm `TRUNG_HASH` nếu đã tồn tại)* |
 | 7 | POST | `/api/cau-hoi/import/xem-truoc` | Đọc file & quét trùng STS | multipart: `file`, `ma_mon_hoc`, `kiem_tra_sts` | 200 |
 | 8 | POST | `/api/cau-hoi/import/luu` | Lưu danh sách câu đã duyệt | `ma_mon_hoc`, `danh_sach`, `chuong_mac_dinh`, `bloom_mac_dinh`, `clo_mac_dinh` | 200 |
 | 9 | POST | `/api/tim-kiem` | Tìm kiếm liên quan STR | `noi_dung`, `ma_mon_hoc`, `top_k`, `ma_chuong`, `bloom`, `clo`, `loai_cau` | 200 |
@@ -299,7 +299,7 @@ Các hàm điều phối nhận phụ thuộc qua tham số `phu_thuoc` (Depende
 | [`test_m2_str.py`](../tests/test_m2_str.py) | Công thức trọng số động, xếp hạng, tham số sai, kiểm tra không trùng route API |
 | [`test_m3_generation.py`](../tests/test_m3_generation.py) | Kiểm tra ma trận, pre-check, gom khối `ExamUnit`, chọn câu tránh xung đột cấp khối, chia điểm trọng số tròn 10.00, đảo mã đề, xuất `.docx`/`.zip` và API |
 
-Tổng số ca kiểm thử `pytest` offline thực thi hiện tại là **97 passed**. File [`.pre-commit-config.yaml`](../.pre-commit-config.yaml) cấu hình chạy tự động 3 bước: `ruff --fix`, `mypy` và `pytest`.
+Tổng số ca kiểm thử `pytest` offline thực thi hiện tại là **108 passed**. File [`.pre-commit-config.yaml`](../.pre-commit-config.yaml) cấu hình chạy tự động 3 bước: `ruff --fix`, `mypy` và `pytest`.
 
 ## 7. Giới hạn hiện tại
 

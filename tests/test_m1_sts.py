@@ -487,11 +487,197 @@ def test_sts_kiem_tra_trung_theo_ngu_canh_cau_cha() -> None:
         phu_thuoc=pt,
     )
     assert da_ma_hoa == [
-        "Cho thuật toán QuickSort với mảng n phần tử.\nĐánh giá độ phức tạp thời gian."
+        "Đánh giá độ phức tạp thời gian. | Cho thuật toán QuickSort với mảng n phần tử."
     ]
     assert kq.noi_dung_da_lam_sach == "Đánh giá độ phức tạp thời gian."
     assert da_tim_hash[0] != clean_question("Đánh giá độ phức tạp thời gian.")["content_hash"]
     assert kq.ung_vien[0].ma_cau_cha == 20
     assert kq.ung_vien[0].thu_tu_y == 2
     assert kq.ung_vien[0].noi_dung_cha == "Cho thuật toán QuickSort với mảng n phần tử."
+
+
+def test_clean_bao_toan_xuong_dong_code_ma_tran_nhung_gop_1_dong_khi_bam() -> None:
+    from core.clean import gop_mot_dong
+
+    # 1. MCQ Type K (I, II, III, IV) giữ \n ở clean_text nhưng cùng hash với bản 1 dòng
+    type_k_nhieu_dong = (
+        "Câu 1: Cho các nhận định sau về Stack:\r\n"
+        "I. Hoạt động theo LIFO.  \r\n"
+        "II. Push và Pop đều O(1).\n\n\n"
+        "Nhận định nào đúng?"
+    )
+    type_k_mot_dong = (
+        "Cho các nhận định sau về Stack: "
+        "I. Hoạt động theo LIFO. II. Push và Pop đều O(1). Nhận định nào đúng?"
+    )
+    kq_nhieu = clean_question(type_k_nhieu_dong, "Chỉ I và II")
+    kq_mot = clean_question(type_k_mot_dong, "Chỉ I và II")
+    assert "\n" in kq_nhieu["clean_text"]
+    assert "I. Hoạt động theo LIFO.\nII. Push và Pop đều O(1).\n\nNhận định nào đúng?" in kq_nhieu["clean_text"]
+    assert kq_nhieu["content_hash"] == kq_mot["content_hash"]
+    assert "\n" not in gop_mot_dong(kq_nhieu["clean_text"])
+    assert gop_mot_dong(kq_nhieu["clean_text"]) == type_k_mot_dong
+
+    # 2. Đoạn code thụt lề & ma trận bảo toàn khoảng trắng đầu dòng và ngắt dòng
+    code_tho = "Câu 2:\ndef fib(n):\n    if n <= 1:\n        return n\n    return fib(n-1) + fib(n-2)"
+    kq_code = clean_question(code_tho)
+    assert kq_code["clean_text"] == "def fib(n):\n    if n <= 1:\n        return n\n    return fib(n-1) + fib(n-2)"
+
+    ma_tran_tho = "Câu 3: Cho ma trận kề:\n0  1  0\n1  0  1\n0  1  0"
+    kq_mt = clean_question(ma_tran_tho)
+    assert kq_mt["clean_text"] == "Cho ma trận kề:\n0  1  0\n1  0  1\n0  1  0"
+
+    # 3. Câu nhiều dòng bắt đầu ngay bằng nhận định 1. / 2. không bị cắt nhầm nhãn "1."
+    nhan_dinh_so = "Câu 4:\n1. Stack là LIFO.\n2. Queue là FIFO.\nPhát biểu nào đúng?"
+    kq_nd = clean_question(nhan_dinh_so)
+    assert kq_nd["clean_text"].startswith("1. Stack là LIFO.\n2. Queue là FIFO.")
+
+
+def test_sts_rules_canh_bao_dap_an_mcq_type_k_la_ma() -> None:
+    for moi, kho in (
+        ("I, II, III", "I, II, III, IV"),
+        ("Chỉ I và II", "I và II và III"),
+        ("I, III", "I, III, IV"),
+    ):
+        assert any(
+            "Khác đáp án đúng MCQ" in r
+            for r in sts_rules.canh_bao_dap_an_mcq(moi, kho)
+        ), f"Phải cảnh báo cho cặp Type K ({moi!r}, {kho!r})"
+
+    assert sts_rules.canh_bao_dap_an_mcq("I, II, III", "i, ii, iii") == []
+    assert sts_rules.canh_bao_dap_an_mcq("Hàng đợi", "Hàng đợi (Queue)") == []
+
+
+def test_ghep_ngu_canh_dat_cau_con_truoc_cau_cha_va_gop_1_dong() -> None:
+    from core.clean import ghep_ngu_canh_cau_con
+
+    cha_dai = "Cho ngữ liệu nhiều dòng:\n" + " ".join(f"tu{i}" for i in range(1, 220))
+    con_nhieu_dong = "Xác định đầu ra:\nI. Kết quả 1\nII. Kết quả 2"
+    chuoi_ghep = ghep_ngu_canh_cau_con(cha_dai, con_nhieu_dong)
+    assert "\n" not in chuoi_ghep
+    assert chuoi_ghep.startswith("Xác định đầu ra: I. Kết quả 1 II. Kết quả 2 | Cho ngữ liệu nhiều dòng:")
+
+
+def test_sts_chong_trung_gia_cac_y_con_cung_cha_va_cung_ma_nhom() -> None:
+    # 1. Truyền ma_cau_cha_bo_qua -> lọc bỏ toàn bộ anh em cùng câu Cha
+    pt_bo_cha = sts.PhuThuoc(
+        tim_theo_hash=lambda *_: None,
+        ma_hoa=lambda _: [1.0, 0.0],
+        tim_top_k=lambda *a, **k: [
+            {
+                "ma_cau_hoi": 21,
+                "noi_dung": "Mô phỏng từng bước thuật toán QuickSort.",
+                "diem_tuong_dong": 0.92,
+                "ma_cau_cha": 20,
+                "thu_tu_y": 1,
+                "noi_dung_cha": "Cho mảng A = [5, 2, 9, 1]. Thực hiện:",
+            },
+            {
+                "ma_cau_hoi": 30,
+                "noi_dung": "Cây nhị phân là gì?",
+                "diem_tuong_dong": 0.35,
+                "ma_cau_cha": None,
+                "noi_dung_cha": "",
+            },
+        ],
+        ghi_log_trung=lambda **_: 1,
+    )
+    kq_bo_cha = sts.kiem_tra_trung(
+        "Đánh giá độ phức tạp không gian của thuật toán trên.",
+        "DSA",
+        noi_dung_cha="Cho mảng A = [5, 2, 9, 1]. Thực hiện:",
+        ma_cau_cha_bo_qua=20,
+        phu_thuoc=pt_bo_cha,
+    )
+    assert [u.ma_cau_hoi for u in kq_bo_cha.ung_vien] == [30]
+    assert kq_bo_cha.ket_luan == sts.MOI
+
+    # 2. Không truyền ma_cau_cha_bo_qua nhưng cùng nguyên văn đề dẫn Cha, khác nội dung Con:
+    #    chỉ gọi lại ma_hoa trên riêng phần Con để triệt tiêu điểm ảo do đề dẫn dài.
+    so_lan_ma_hoa: list[str] = []
+
+    def _ma_hoa_theo_noi_dung(text: str) -> list[float]:
+        so_lan_ma_hoa.append(text)
+        if "QuickSort" in text and "|" not in text:
+            return [1.0, 0.0]
+        if "không gian" in text and "|" not in text:
+            return [0.0, 1.0]
+        return [0.7, 0.7]
+
+    pt_cung_cha = sts.PhuThuoc(
+        tim_theo_hash=lambda *_: None,
+        ma_hoa=_ma_hoa_theo_noi_dung,
+        tim_top_k=lambda *a, **k: [
+            {
+                "ma_cau_hoi": 21,
+                "noi_dung": "Mô phỏng từng bước QuickSort.",
+                "diem_tuong_dong": 0.91,
+                "ma_cau_cha": 20,
+                "thu_tu_y": 1,
+                "noi_dung_cha": "Cho mảng A = [5, 2, 9, 1]. Thực hiện:",
+            },
+        ],
+        ghi_log_trung=lambda **_: 1,
+    )
+    kq_cung_cha = sts.kiem_tra_trung(
+        "Đánh giá độ phức tạp không gian.",
+        "DSA",
+        noi_dung_cha="Cho mảng A = [5, 2, 9, 1]. Thực hiện:",
+        phu_thuoc=pt_cung_cha,
+    )
+    assert kq_cung_cha.ket_luan == sts.MOI
+    assert kq_cung_cha.ung_vien[0].diem_cosine == 0.0
+    assert len(so_lan_ma_hoa) == 3  # 1 lần ghép ngữ cảnh + 2 lần riêng phần Con
+
+
+def test_sts_phan_biet_hai_cau_con_cung_loi_hoi_nhung_khac_cau_cha() -> None:
+    # Hai câu con giống hệt lời hỏi nhưng đề dẫn Cha khác nhau (QuickSort vs MergeSort)
+    da_goi_ma_hoa: list[str] = []
+
+    def _ma_hoa(text: str) -> list[float]:
+        da_goi_ma_hoa.append(text)
+        return [1.0, 0.0]
+
+    pt = sts.PhuThuoc(
+        tim_theo_hash=lambda *_: None,
+        ma_hoa=_ma_hoa,
+        tim_top_k=lambda *a, **k: [
+            {
+                "ma_cau_hoi": 41,
+                "noi_dung": "Đánh giá độ phức tạp thời gian của thuật toán trên.",
+                "diem_tuong_dong": 0.91,
+                "ma_cau_cha": 40,
+                "thu_tu_y": 1,
+                "noi_dung_cha": "Cho thuật toán QuickSort trên mảng n phần tử.",
+                "dap_an": {"loai_cau": "ESSAY"},
+            }
+        ],
+        ghi_log_trung=lambda **_: 1,
+    )
+    kq = sts.kiem_tra_trung(
+        "Đánh giá độ phức tạp thời gian của thuật toán trên.",
+        "DSA",
+        noi_dung_cha="Cho thuật toán MergeSort trên mảng n phần tử.",
+        phu_thuoc=pt,
+    )
+    # Khác Cha -> KHÔNG gọi thừa ma_hoa riêng phần Con
+    assert len(da_goi_ma_hoa) == 1
+    assert kq.ket_luan == sts.NGHI_TRUNG
+    assert kq.thuat_toan == sts.THUAT_TOAN_COSINE_RULE
+    assert kq.ung_vien[0].can_xem_ky is True
+    assert any("ngữ cảnh" in r.lower() or "cha" in r.lower() for r in kq.ung_vien[0].ly_do_bay)
+
+    # Khác số liệu nằm ở đề dẫn Cha (n = 5 vs n = 10) cũng bị bắt
+    ly_do_so = sts_rules.canh_bao_ngu_canh_cha(
+        "Cho đoạn code đệ quy với n = 5.",
+        "Cho đoạn code đệ quy với n = 10.",
+    )
+    assert any("số liệu" in r.lower() for r in ly_do_so)
+    # Cùng đề dẫn Cha -> không cảnh báo
+    assert sts_rules.canh_bao_ngu_canh_cha(
+        "Cho thuật toán QuickSort trên mảng n phần tử.",
+        "Cho thuật toán QuickSort trên mảng n phần tử.",
+    ) == []
+
+
 

@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import Any, Literal
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 
 def _rong_thanh_none(v: Any) -> Any:
@@ -35,6 +35,27 @@ class MonHocPayload(BaseModel):
         return sach
 
 
+class YConPayload(BaseModel):
+    noi_dung: str = Field(..., min_length=1, max_length=5000)
+    chuong: str | int | None = Field(default=None)
+    bloom: str | int | None = Field(default=None)
+    clo: str = Field(default="")
+    muc_do_van_dung: str = Field(default="")
+    loai_cau: str = Field(default="")
+    lua_chon: dict[str, str] = Field(default_factory=dict)
+    dap_an: str = Field(default="")
+    thu_tu_y: int | None = Field(default=None, ge=1)
+    trong_so: float | None = Field(default=None, gt=0.0)
+
+    @field_validator("noi_dung")
+    @classmethod
+    def khong_rong_y_con(cls, v: str) -> str:
+        sach = v.strip()
+        if not sach:
+            raise ValueError("Nội dung ý con không được để trống.")
+        return sach
+
+
 class CauHoiPayload(BaseModel):
     ma_mon_hoc: str = Field(default="DSA", min_length=1, max_length=20)
     noi_dung: str = Field(..., min_length=1, max_length=5000)
@@ -42,9 +63,15 @@ class CauHoiPayload(BaseModel):
     bloom: str | int = Field(..., description="1..4 hoặc tên mức Bloom")
     clo: str = Field(default="")
     muc_do_van_dung: str = Field(default="")
-    loai_cau: str = Field(default="ESSAY", description="MCQ hoặc ESSAY")
+    loai_cau: str = Field(
+        default="ESSAY",
+        description="MCQ, ESSAY, GROUP_MCQ hoặc GROUP_ESSAY",
+    )
+    kieu_hien_thi: str = Field(default="", description="'nhieu_y' (mặc định) hoặc 'chum'")
+    trong_so: float | None = Field(default=None, gt=0.0)
     lua_chon: dict[str, str] = Field(default_factory=dict)
     dap_an: str = Field(default="")
+    cac_y_con: list[YConPayload] = Field(default_factory=list)
 
     @field_validator("noi_dung", "ma_mon_hoc")
     @classmethod
@@ -58,17 +85,40 @@ class CauHoiPayload(BaseModel):
     @classmethod
     def kiem_tra_loai_cau_payload(cls, v: str) -> str:
         sach = v.strip().upper()
-        if sach not in ("MCQ", "ESSAY"):
-            raise ValueError("loai_cau chỉ chấp nhận 'MCQ' hoặc 'ESSAY'.")
+        if sach not in ("MCQ", "ESSAY", "GROUP_MCQ", "GROUP_ESSAY"):
+            raise ValueError(
+                "loai_cau chỉ chấp nhận 'MCQ', 'ESSAY', 'GROUP_MCQ' hoặc 'GROUP_ESSAY'."
+            )
         return sach
+
+    @field_validator("kieu_hien_thi")
+    @classmethod
+    def kiem_tra_kieu_hien_thi(cls, v: str) -> str:
+        sach = v.strip().lower()
+        if sach not in ("", "nhieu_y", "chum"):
+            raise ValueError("kieu_hien_thi chỉ chấp nhận 'nhieu_y' hoặc 'chum'.")
+        return "" if sach == "nhieu_y" else sach
+
+    @model_validator(mode="after")
+    def kiem_tra_nhom_cau_hoi(self) -> CauHoiPayload:
+        la_nhom = self.loai_cau in ("GROUP_MCQ", "GROUP_ESSAY")
+        if la_nhom and not self.cac_y_con:
+            raise ValueError(f"Loại câu '{self.loai_cau}' bắt buộc phải có ít nhất 1 ý con.")
+        if not la_nhom and self.cac_y_con:
+            raise ValueError("Câu hỏi đơn không được truyền cac_y_con.")
+        if self.kieu_hien_thi == "chum" and self.loai_cau != "GROUP_ESSAY":
+            raise ValueError("kieu_hien_thi='chum' chỉ áp dụng cho loại câu 'GROUP_ESSAY'.")
+        return self
 
 
 class KiemTraTrungRequest(BaseModel):
     ma_mon_hoc: str = Field(default="DSA", min_length=1, max_length=20)
     noi_dung: str = Field(..., min_length=1, max_length=5000)
+    noi_dung_cha: str = Field(default="", max_length=5000)
     top_k: int = Field(default=10, ge=1, le=20)
     ghi_log: bool = Field(default=True)
     ma_cau_hoi_bo_qua: int | None = Field(default=None, ge=1)
+    ma_cau_cha_bo_qua: int | None = Field(default=None, ge=1)
     dap_an_dung_noi_dung: str = Field(default="", max_length=1000)
 
     @field_validator("noi_dung", "ma_mon_hoc")

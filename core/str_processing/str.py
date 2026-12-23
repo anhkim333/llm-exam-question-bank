@@ -6,7 +6,7 @@ from collections.abc import Callable
 from dataclasses import asdict, dataclass
 from typing import Any
 
-from core.clean import chuan_hoa_clo, clean_question
+from core.clean import chuan_hoa_clo, clean_question, gop_mot_dong
 
 logger = logging.getLogger(__name__)
 
@@ -143,7 +143,7 @@ def tim_kiem_lien_quan(
     ma_mon_chuan = ma_mon_hoc.strip() or None if isinstance(ma_mon_hoc, str) else None
     pt = phu_thuoc or tao_phu_thuoc_that()
     truy_van_sach = clean_question(truy_van)["clean_text"]
-    vector = pt.ma_hoa(truy_van_sach)
+    vector = pt.ma_hoa(gop_mot_dong(truy_van_sach))
 
     # Luôn lấy đủ rộng (ít nhất 100 hoặc 5 * top_k) để re-rank không làm rơi câu khớp Bloom/CLO
     can_lay = max(SO_UNG_VIEN_LOC_THO_MAC_DINH, int(so_ung_vien_loc_tho), top_k * 5)

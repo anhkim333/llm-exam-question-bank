@@ -1481,3 +1481,212 @@ def test_khung_tieu_de_uneti_chuan_numpages_va_ma_de() -> None:
     assert upd_da is not None and upd_da.get(qn("w:val")) == "true"
 
 
+def test_variants_va_xuat_word_mcq_nhieu_y_giu_nguyen_thu_tu_nhan_dinh() -> None:
+    noi_dung_type_k = (
+        "Cho các nhận định sau về cây nhị phân tìm kiếm (BST):\n"
+        "I. Duyệt trung tự (LNR) cho dãy tăng dần.\n"
+        "II. Chiều cao xấu nhất là O(n).\n"
+        "III. Tìm kiếm luôn đạt O(1).\n"
+        "IV. Nút trái luôn nhỏ hơn nút gốc.\n"
+        "Những nhận định nào ĐÚNG?"
+    )
+    cau_type_k = CauHoiTrongDe(
+        thu_tu=1,
+        ma_cau_hoi=501,
+        ma_hien_thi="DSA-0501",
+        ma_chuong=3,
+        thu_tu_chuong=3,
+        ten_chuong="Chương 3",
+        ma_muc_do=2,
+        ten_muc_do="Thông hiểu",
+        clo="CLO2",
+        loai_cau="MCQ",
+        noi_dung=noi_dung_type_k,
+        lua_chon={
+            "A": "Chỉ I và II",
+            "B": "I, II và IV",
+            "C": "I, III và IV",
+            "D": "Cả I, II, III và IV",
+        },
+        dap_an_dung="B",
+        diem=5.0,
+    )
+    cau_khoa_nhan_dinh = CauHoiTrongDe(
+        thu_tu=2,
+        ma_cau_hoi=502,
+        ma_hien_thi="DSA-0502",
+        ma_chuong=3,
+        thu_tu_chuong=3,
+        ten_chuong="Chương 3",
+        ma_muc_do=2,
+        ten_muc_do="Thông hiểu",
+        clo="CLO2",
+        loai_cau="MCQ",
+        noi_dung="Phát biểu nào sau đây đúng về hàng đợi?",
+        lua_chon={
+            "A": "Hoạt động theo FIFO",
+            "B": "Thêm ở cuối, lấy ở đầu",
+            "C": "Ứng dụng trong duyệt BFS",
+            "D": "Tất cả các nhận định trên đều đúng",
+        },
+        dap_an_dung="D",
+        diem=5.0,
+    )
+
+    assert not co_the_dao_lua_chon(cau_khoa_nhan_dinh.lua_chon)
+    assert co_the_dao_lua_chon(cau_type_k.lua_chon)
+
+    cac_ma = sinh_cac_ma_de([cau_type_k, cau_khoa_nhan_dinh], so_ma_de=5, khoa_ngau_nhien=2026)
+    cac_hoan_vi_k: set[tuple[str, ...]] = set()
+    for bien_the in cac_ma:
+        theo_id = {c.ma_cau_hoi: c for c in bien_the.cac_cau}
+        tk = theo_id[501]
+        assert tk.noi_dung == noi_dung_type_k
+        assert tk.lua_chon[tk.dap_an_dung] == "I, II và IV"
+        cac_hoan_vi_k.add(tuple(tk.lua_chon[k] for k in ("A", "B", "C", "D")))
+
+        kd = theo_id[502]
+        assert kd.dap_an_dung == "D"
+        assert kd.lua_chon["D"] == "Tất cả các nhận định trên đều đúng"
+    assert len(cac_hoan_vi_k) > 1
+
+    raw_de = exam_export.xuat_de_thi_docx(
+        cac_ma[0].cac_cau, tieu_de="Đề Type K", ma_mon_hoc="DSA", ma_de="101"
+    )
+    text_de = "\n".join(p.text for p in Document(io.BytesIO(raw_de)).paragraphs)
+    assert "I. Duyệt trung tự (LNR) cho dãy tăng dần.\nII. Chiều cao xấu nhất là O(n)." in text_de
+
+
+def test_db_va_xuat_word_uneti_phan_biet_tu_luan_nhieu_y_va_tu_luan_chum() -> None:
+    ds_db = [
+        {
+            "thu_tu": 1,
+            "diem": 2.0,
+            "ma_cau_hoi": 1,
+            "ma_chuong": 1,
+            "thu_tu_chuong": 1,
+            "ten_chuong": "Chương 1",
+            "ma_muc_do": 1,
+            "ten_muc_do": "Nhận biết",
+            "clo": "CLO1",
+            "loai_cau": "MCQ",
+            "noi_dung": "Stack là cấu trúc gì?",
+            "dap_an": {
+                "loai_cau": "MCQ",
+                "lua_chon": {"A": "FIFO", "B": "LIFO", "C": "Tree", "D": "Graph"},
+                "dap_an_dung": "B",
+            },
+            "ma_cau_cha": None,
+            "thu_tu_y": None,
+            "noi_dung_cha": "",
+            "loai_nhom": "",
+            "kieu_hien_thi": "",
+        },
+        # Tự luận nhiều ý (a, b): kieu_hien_thi rỗng (mặc định)
+        {
+            "thu_tu": 2,
+            "diem": 1.5,
+            "ma_cau_hoi": 301,
+            "ma_chuong": 2,
+            "thu_tu_chuong": 2,
+            "ten_chuong": "Chương 2",
+            "ma_muc_do": 2,
+            "ten_muc_do": "Thông hiểu",
+            "clo": "CLO2",
+            "loai_cau": "ESSAY",
+            "noi_dung": "Mô phỏng QuickSort.",
+            "dap_an": {"loai_cau": "ESSAY", "dap_an_dung": "HD a QuickSort."},
+            "ma_cau_cha": 300,
+            "thu_tu_y": 1,
+            "noi_dung_cha": "Cho mảng A = [5, 2, 9]. Thực hiện:",
+            "loai_nhom": "GROUP_ESSAY",
+            "kieu_hien_thi": "",
+        },
+        {
+            "thu_tu": 3,
+            "diem": 1.5,
+            "ma_cau_hoi": 302,
+            "ma_chuong": 2,
+            "thu_tu_chuong": 2,
+            "ten_chuong": "Chương 2",
+            "ma_muc_do": 3,
+            "ten_muc_do": "Vận dụng",
+            "clo": "CLO2",
+            "loai_cau": "ESSAY",
+            "noi_dung": "Đánh giá độ phức tạp.",
+            "dap_an": {"loai_cau": "ESSAY", "dap_an_dung": "HD b O(n log n)."},
+            "ma_cau_cha": 300,
+            "thu_tu_y": 2,
+            "noi_dung_cha": "Cho mảng A = [5, 2, 9]. Thực hiện:",
+            "loai_nhom": "GROUP_ESSAY",
+            "kieu_hien_thi": "",
+        },
+        # Tự luận chùm: kieu_hien_thi == "chum"
+        {
+            "thu_tu": 4,
+            "diem": 2.5,
+            "ma_cau_hoi": 401,
+            "ma_chuong": 3,
+            "thu_tu_chuong": 3,
+            "ten_chuong": "Chương 3",
+            "ma_muc_do": 3,
+            "ten_muc_do": "Vận dụng",
+            "clo": "CLO3",
+            "loai_cau": "ESSAY",
+            "noi_dung": "Thiết kế lược đồ quan hệ chuẩn 3NF.",
+            "dap_an": {"loai_cau": "ESSAY", "dap_an_dung": "HD Câu 3NF."},
+            "ma_cau_cha": 400,
+            "thu_tu_y": 1,
+            "noi_dung_cha": "Cho bài toán quản lý thư viện số UNETI.",
+            "loai_nhom": "GROUP_ESSAY",
+            "kieu_hien_thi": "chum",
+        },
+        {
+            "thu_tu": 5,
+            "diem": 2.5,
+            "ma_cau_hoi": 402,
+            "ma_chuong": 3,
+            "thu_tu_chuong": 3,
+            "ten_chuong": "Chương 3",
+            "ma_muc_do": 4,
+            "ten_muc_do": "Vận dụng cao",
+            "clo": "CLO4",
+            "loai_cau": "ESSAY",
+            "noi_dung": "Viết truy vấn SQL thống kê mượn quá hạn.",
+            "dap_an": {"loai_cau": "ESSAY", "dap_an_dung": "HD Câu SQL quá hạn."},
+            "ma_cau_cha": 400,
+            "thu_tu_y": 2,
+            "noi_dung_cha": "Cho bài toán quản lý thư viện số UNETI.",
+            "loai_nhom": "GROUP_ESSAY",
+            "kieu_hien_thi": "chum",
+        },
+    ]
+
+    cac_cau = routes_m3._dung_cau_hoi_tu_db(ds_db, "DSA")
+    assert cac_cau[1].kieu_hien_thi == ""
+    assert cac_cau[3].kieu_hien_thi == "chum"
+    assert cac_cau[4].kieu_hien_thi == "chum"
+
+    de_bytes = exam_export.xuat_de_thi_docx(cac_cau, tieu_de="Đề hỗn hợp", ma_mon_hoc="DSA", ma_de="101")
+    text_de = "\n".join(p.text for p in Document(io.BytesIO(de_bytes)).paragraphs)
+    # Tự luận nhiều ý vẫn gộp dưới Câu 2 -> a), b)
+    assert "Câu 2 (3 điểm): Cho mảng A = [5, 2, 9]. Thực hiện:" in text_de
+    assert "a) (1.5 điểm) Mô phỏng QuickSort." in text_de
+    assert "b) (1.5 điểm) Đánh giá độ phức tạp." in text_de
+    # Tự luận chùm in đoạn dẫn ngữ liệu + đánh số độc lập Câu 3, Câu 4
+    assert "Dùng ngữ liệu sau cho các câu 3–4:" in text_de
+    assert "Cho bài toán quản lý thư viện số UNETI." in text_de
+    assert "Câu 3 (2.5 điểm): Thiết kế lược đồ quan hệ chuẩn 3NF." in text_de
+    assert "Câu 4 (2.5 điểm): Viết truy vấn SQL thống kê mượn quá hạn." in text_de
+
+    da_bytes = exam_export.xuat_dap_an_docx(cac_cau, tieu_de="Đề hỗn hợp", ma_mon_hoc="DSA", ma_de="101")
+    text_da = "\n".join(p.text for p in Document(io.BytesIO(da_bytes)).paragraphs)
+    assert "Câu 2 (3 điểm):" in text_da
+    assert "a) (1.5 điểm): HD a QuickSort." in text_da
+    assert "b) (1.5 điểm): HD b O(n log n)." in text_da
+    assert "Câu 3 (2.5 điểm): HD Câu 3NF." in text_da
+    assert "Câu 4 (2.5 điểm): HD Câu SQL quá hạn." in text_da
+
+
+
+

@@ -74,7 +74,9 @@ def kiem_tra_trung_cau_hoi(payload: KiemTraTrungRequest):
             top_k=payload.top_k,
             ghi_log=payload.ghi_log,
             ma_cau_hoi_bo_qua=payload.ma_cau_hoi_bo_qua,
+            ma_cau_cha_bo_qua=payload.ma_cau_cha_bo_qua,
             dap_an_dung_moi=payload.dap_an_dung_noi_dung,
+            noi_dung_cha=payload.noi_dung_cha,
         )
         return kq.to_dict()
     except ValueError as err:
@@ -132,7 +134,7 @@ def xem_truoc_file_import(
         )
 
     ket_qua_tung_cau: list[dict[str, Any]] = []
-    da_thay_hash: dict[str, tuple[int, str]] = {}
+    da_thay_hash: dict[str, tuple[int, str, str]] = {}
     for idx, cau in enumerate(cac_cau, start=1):
         loai_cau = str(cau.get("loai_cau") or "").strip().upper()
         if loai_cau in LOAI_CAU_CHA:
@@ -167,9 +169,13 @@ def xem_truoc_file_import(
             continue
 
         cau_sach = da_sach["clean_text"]
+        ma_nhom_cau = str(cau.get("ma_nhom") or "").strip().upper()
         sts_info = None
-        if ma_bam in da_thay_hash:
-            thu_tu_goc, noi_dung_goc = da_thay_hash[ma_bam]
+        trung_noi_bo = da_thay_hash.get(ma_bam)
+        if trung_noi_bo is not None and not (
+            ma_nhom_cau and ma_nhom_cau == trung_noi_bo[2]
+        ):
+            thu_tu_goc, noi_dung_goc, _ = trung_noi_bo
             sts_info = sts.KetQuaKiemTra(
                 ket_luan=sts.TRUNG,
                 trung_hash=True,
@@ -203,7 +209,9 @@ def xem_truoc_file_import(
                 except ValueError as err:
                     loi_doc.append(f"Câu {idx}: {err}")
                     continue
-            da_thay_hash[ma_bam] = (len(ket_qua_tung_cau) + 1, cau_sach)
+            da_thay_hash.setdefault(
+                ma_bam, (len(ket_qua_tung_cau) + 1, cau_sach, ma_nhom_cau)
+            )
 
         ket_qua_tung_cau.append(
             {

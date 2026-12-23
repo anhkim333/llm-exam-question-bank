@@ -26,12 +26,12 @@ SO_LAN_THU_DAO_TOI_DA = 20
 
 _MAU_CO_DINH_LUA_CHON = re.compile(
     r"\b("
-    r"tat ca(?: cac)? (?:phuong an|dap an|cau|y|deu|tren|dung|sai)"
+    r"tat ca(?: cac)? (?:phuong an|dap an|phat bieu|nhan dinh|menh de|cau|y|deu|tren|dung|sai)"
     r"|ca [a-d](?:,\s*[a-d])*\s+va\s+[a-d]"
     r"|[a-d]\s*(?:va|,)\s*[a-d]\s+deu\s+(?:dung|sai)"
-    r"|ca (?:2|3|hai|ba) (?:phuong an|dap an|cau|y)"
-    r"|cac (?:phuong an|dap an|cau|y) tren"
-    r"|khong (?:co )?(?:phuong an|dap an|cau|y) nao"
+    r"|ca (?:2|3|hai|ba) (?:phuong an|dap an|phat bieu|nhan dinh|menh de|cau|y)"
+    r"|cac (?:phuong an|dap an|phat bieu|nhan dinh|menh de|cau|y) tren"
+    r"|khong (?:co )?(?:phuong an|dap an|phat bieu|nhan dinh|menh de|cau|y) nao"
     r"|khong co (?:phuong an|dap an)"
     r"|(?:all|none) of the above"
     r"|both [a-d] and [a-d]"
@@ -188,6 +188,7 @@ def chuyen_sang_cau_trong_de(
                 thu_tu_y=int(thu_tu_y_raw) if thu_tu_y_raw is not None else None,
                 noi_dung_cha=str(cau.get("noi_dung_cha") or ""),
                 loai_nhom=loai_nhom,
+                kieu_hien_thi=str(cau.get("kieu_hien_thi") or "").strip().lower(),
             )
         )
     return ket_qua

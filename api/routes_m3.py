@@ -93,6 +93,7 @@ def _dung_cau_hoi_tu_db(
                 thu_tu_y=int(thu_tu_y_raw) if thu_tu_y_raw is not None else None,
                 noi_dung_cha=str(cau.get("noi_dung_cha") or ""),
                 loai_nhom=loai_nhom,
+                kieu_hien_thi=str(cau.get("kieu_hien_thi") or "").strip().lower(),
             )
         )
     return ket_qua

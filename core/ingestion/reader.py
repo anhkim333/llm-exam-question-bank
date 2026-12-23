@@ -15,6 +15,7 @@ from core.clean import (
     LOAI_CAU_CHA,
     bo_dau_thuong,
     chuan_hoa_khoa_cot,
+    chuan_hoa_kieu_hien_thi,
     chuan_hoa_loai_cau,
     chuan_hoa_thu_tu_y,
     chuan_hoa_trong_so,
@@ -43,6 +44,7 @@ _NHOM_COT_EXCEL: dict[str, tuple[str, ...]] = {
     "clo": ("clo", "chuandaura", "cdr"),
     "muc_do_van_dung": ("mucdovandung", "dokho", "difficulty"),
     "loai_cau": ("loaicau", "loai", "loaicauhoi", "dangcau", "type"),
+    "kieu_hien_thi": ("kieuhienthi", "hienthi", "kieunhom", "displaymode"),
     "ma_nhom": ("manhom", "macaucha", "nhom", "nhomcau", "group", "groupid", "parentid"),
     "thu_tu_y": ("thutuy", "y", "ycon", "suborder", "part", "sttcon"),
     "trong_so": ("trongso", "diem", "heso", "weight", "score"),
@@ -90,6 +92,7 @@ def _tao_ban_ghi(
     ma_nhom: str = "",
     thu_tu_y: int | None = None,
     trong_so: float | None = None,
+    kieu_hien_thi: str = "",
 ) -> dict[str, Any]:
     ban_ghi: dict[str, Any] = {
         "nguon": nguon,
@@ -108,6 +111,8 @@ def _tao_ban_ghi(
         ban_ghi["thu_tu_y"] = thu_tu_y
     if trong_so is not None:
         ban_ghi["trong_so"] = trong_so
+    if kieu_hien_thi:
+        ban_ghi["kieu_hien_thi"] = kieu_hien_thi
     return ban_ghi
 
 
@@ -219,12 +224,20 @@ def _kiem_tra_va_gan_nhom(
             )
             continue
         cha["loai_cau"] = loai_cha_suy
+        kieu_ht = str(cha.get("kieu_hien_thi") or "")
+        if loai_cha_suy != "GROUP_ESSAY":
+            kieu_ht = ""
+            cha.pop("kieu_hien_thi", None)
+        elif kieu_ht:
+            cha["kieu_hien_thi"] = kieu_ht
 
         con_da_gan: list[dict[str, Any]] = []
         for con in sorted(cac_con, key=lambda c: int(c["thu_tu_y"])):
             con_moi = dict(con)
             con_moi["noi_dung_cha"] = cha["noi_dung"]
             con_moi["loai_nhom"] = loai_cha_suy
+            if kieu_ht:
+                con_moi["kieu_hien_thi"] = kieu_ht
             con_da_gan.append(con_moi)
 
         nhom_hop_le[khoa] = [cha, *con_da_gan]
@@ -265,9 +278,11 @@ def _doc_bang_du_lieu(
             continue
 
         ma_nhom = _lay(dong, "ma_nhom")
+        loai_cau_tho = _lay(dong, "loai_cau")
         try:
             thu_tu_y = chuan_hoa_thu_tu_y(_lay(dong, "thu_tu_y"))
             trong_so = chuan_hoa_trong_so(_lay(dong, "trong_so"))
+            kieu_hien_thi = chuan_hoa_kieu_hien_thi(_lay(dong, "kieu_hien_thi"), loai_cau_tho)
         except ValueError as err:
             loi.append(f"Dòng {so_dong}: {err}")
             continue
@@ -284,11 +299,12 @@ def _doc_bang_du_lieu(
             bloom=_lay(dong, "bloom"),
             clo=_lay(dong, "clo"),
             muc_do_van_dung=_lay(dong, "muc_do_van_dung"),
-            loai_cau_tho=_lay(dong, "loai_cau"),
+            loai_cau_tho=loai_cau_tho,
             dap_an=_lay(dong, "dap_an"),
             ma_nhom=ma_nhom,
             thu_tu_y=thu_tu_y,
             trong_so=trong_so,
+            kieu_hien_thi=kieu_hien_thi,
         )
         if not ma_nhom and ban_ghi["loai_cau"] in LOAI_CAU_CHA:
             loi.append(

@@ -37,7 +37,8 @@ Không phân biệt chữ hoa/thường, dấu tiếng Việt, khoảng trắng 
 | Mức độ Bloom | Có *(hoặc điền mặc định)* | `bloom`, `mucdobloom`, `mucdo`, `capdo`, `level` |
 | Chuẩn đầu ra (CLO) | Không | `clo`, `chuandaura`, `cdr` |
 | Mức độ vận dụng | Không | `mucdovandung`, `dokho`, `difficulty` |
-| Loại câu | Không | `loaicau`, `loai`, `loaicauhoi`, `dangcau`, `type` (`MCQ`, `ESSAY`, `GROUP_ESSAY`, `GROUP_MCQ`) |
+| Loại câu | Không | `loaicau`, `loai`, `loaicauhoi`, `dangcau`, `type` (`MCQ`, `ESSAY`, `GROUP_ESSAY`, `GROUP_MCQ`, `TULUAN_CHUM`) |
+| Kiểu hiển thị nhóm | Không | `kieuhienthi`, `hienthi`, `kieunhom`, `displaymode` (`nhieu_y` mặc định a/b/c, hoặc `chum` cho Tự luận chùm) |
 | Mã nhóm (câu nhiều ý) | Không | `manhom`, `macaucha`, `nhom`, `nhomcau`, `group`, `groupid`, `parentid` |
 | Thứ tự ý con | Với ý con | `thutuy`, `y`, `ycon`, `suborder`, `part`, `sttcon` (`1, 2, 3` hoặc `a, b, c`) |
 | Trọng số điểm | Không | `trongso`, `diem`, `heso`, `weight`, `score` (số dương, bỏ trống = chia đều) |
@@ -62,7 +63,7 @@ Nếu bỏ trống cột `LoaiCau`: có ít nhất một phương án A–D sẽ
 
 File Excel cũ không có cột `MaNhom` / `ThuTuY` vẫn đọc bình thường 100%. Khi cần nhập **Tự luận nhiều ý** (`GROUP_ESSAY`) hoặc **Chùm trắc nghiệm dùng chung ngữ liệu** (`GROUP_MCQ`):
 
-- Dòng **đề dẫn Cha**: điền cùng `MaNhom`, để trống `ThuTuY` (và tùy chọn đặt `LoaiCau` là `GROUP_ESSAY` hoặc `GROUP_MCQ`; nếu bỏ trống `Chuong`/`Bloom` sẽ tự lấy theo ý con đầu tiên).
+- Dòng **đề dẫn Cha**: điền cùng `MaNhom`, để trống `ThuTuY` (và tùy chọn đặt `LoaiCau` là `GROUP_ESSAY`, `GROUP_MCQ` hoặc `TULUAN_CHUM`; nếu bỏ trống `Chuong`/`Bloom` sẽ tự lấy theo ý con đầu tiên). Với `GROUP_ESSAY`, có thể đặt cột `KieuHienThi = chum` (hoặc `LoaiCau = TULUAN_CHUM`) để lưu cờ `'kieu_hien_thi': 'chum'` và xuất Word theo dạng **Tự luận chùm** (*Dùng ngữ liệu sau cho các câu X–Y* + đánh số câu độc lập) thay vì gộp ý `a), b), c)`.
 - Các dòng **ý Con**: điền cùng `MaNhom`, điền `ThuTuY` (`1, 2, 3` hoặc `a, b, c`), mỗi ý con tự có `Chuong`, `Bloom`, `CLO`, `DapAn` (và tùy chọn `TrongSo`) riêng. Không trộn `MCQ` và `ESSAY` trong cùng một nhóm.
 
 | MaNhom | ThuTuY | LoaiCau | NoiDung | A | B | C | D | DapAn | Chuong | Bloom | CLO | TrongSo |
@@ -119,7 +120,7 @@ Một trong 5 dòng đầu của bảng là dòng tiêu đề dùng tên cột g
 | Bước | Ví dụ |
 | --- | --- |
 | Chuẩn hóa Unicode NFC, đổi dấu ngoặc và gạch ngang Word | `“Stack”` → `"Stack"` |
-| Gộp khoảng trắng và xuống dòng liên tiếp | `Stack    là gì` → `Stack là gì` |
+| Bảo toàn xuống dòng `\n` khi lưu & hiển thị; gộp 1 dòng khi băm & embed | Câu MCQ Type K (`I, II, III, IV`), đoạn code/ma trận giữ nguyên `\n` khi lưu; SHA-256 và vector vẫn gộp 1 dòng |
 | Gỡ tiền tố số thứ tự đầu câu | `Câu 1: Stack là gì?` → `Stack là gì?` |
 | Khi băm: bỏ phân biệt hoa/thường và dấu câu hai đầu | `Stack là gì?` trùng `stack là gì` |
 | Khi băm: gom vị trí dấu thanh tiếng Việt | `hoá` trùng `hóa` |

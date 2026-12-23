@@ -12,11 +12,13 @@ from core.clean import (
     chuan_hoa_chuong,
     chuan_hoa_clo,
     chuan_hoa_dap_an_mcq,
+    chuan_hoa_kieu_hien_thi,
     chuan_hoa_loai_cau,
     chuan_hoa_thu_tu_y,
     chuan_hoa_trong_so,
     clean_question,
     ghep_ngu_canh_cau_con,
+    gop_mot_dong,
     o_thanh_chuoi,
     tao_ma_bam,
     tao_ma_bam_nhom,
@@ -25,6 +27,7 @@ from core.db import (
     find_by_hash,
     find_or_create_chapter,
     insert_question,
+    insert_question_group,
     subject_exists,
 )
 from core.embed import MODEL_NAME, embed_many, embed_one
@@ -81,7 +84,7 @@ def chuan_hoa_du_lieu_cau_hoi(
         van_ban_embed = ghep_ngu_canh_cau_con(cha_sach, da_sach["clean_text"])
         ma_bam = tao_ma_bam(van_ban_embed, noi_dung_da_mcq)
     else:
-        van_ban_embed = da_sach["clean_text"]
+        van_ban_embed = gop_mot_dong(da_sach["clean_text"])
         ma_bam = da_sach["content_hash"]
 
     dap_an_json: dict[str, Any] = {
@@ -121,12 +124,20 @@ def _chuan_hoa_dong_cha(
         raise ValueError("Thiếu thông tin chương cho dòng đề dẫn Cha.")
     bloom_tho = _lay_hoac_mac_dinh(du_lieu.get("bloom"), bloom_mac_dinh)
     ma_muc_do = chuan_hoa_bloom(bloom_tho) if bloom_tho not in (None, "") else 1
+    kieu_hien_thi = chuan_hoa_kieu_hien_thi(
+        du_lieu.get("kieu_hien_thi"), du_lieu.get("loai_cau")
+    )
+    if kieu_hien_thi and loai_nhom != "GROUP_ESSAY":
+        raise ValueError("Cờ kieu_hien_thi='chum' chỉ áp dụng cho GROUP_ESSAY.")
+    dap_an_cha: dict[str, Any] = {"loai_cau": loai_nhom}
+    if loai_nhom == "GROUP_ESSAY" and kieu_hien_thi == "chum":
+        dap_an_cha["kieu_hien_thi"] = "chum"
     return {
         "chuong": chuong_sach,
         "ma_muc_do": ma_muc_do,
         "noi_dung": da_sach["clean_text"],
-        "ma_bam": tao_ma_bam_nhom(da_sach["clean_text"], loai_nhom),
-        "dap_an": {"loai_cau": loai_nhom},
+        "ma_bam": tao_ma_bam_nhom(da_sach["clean_text"], loai_nhom, kieu_hien_thi),
+        "dap_an": dap_an_cha,
     }
 
 
@@ -200,15 +211,106 @@ def _lay_hoac_tao_cha(
         raise
 
 
+def _luu_nhom_mot_cau(du_lieu: dict[str, Any], ma_mon_hoc: str, loai_nhom: str) -> dict[str, Any]:
+    """Lưu nhóm Cha–Con từ API nhập tay trong 1 transaction DB duy nhất."""
+    ma_mon = str(ma_mon_hoc or "").strip().upper()
+    if not ma_mon or not subject_exists(ma_mon):
+        raise ValueError(
+            f"Học phần '{ma_mon or ma_mon_hoc}' chưa tồn tại trong cơ sở dữ liệu. Hãy tạo học phần trước."
+        )
+    cac_y_con = du_lieu.get("cac_y_con")
+    if not isinstance(cac_y_con, list) or not cac_y_con:
+        raise ValueError(f"Loại câu '{loai_nhom}' bắt buộc phải có ít nhất 1 ý con.")
+
+    noi_dung_cha_tho = str(du_lieu.get("noi_dung") or "").strip()
+    loai_con_mac_dinh = "MCQ" if loai_nhom == "GROUP_MCQ" else "ESSAY"
+    chuong_cha = du_lieu.get("chuong")
+    bloom_cha = du_lieu.get("bloom")
+    clo_cha = str(du_lieu.get("clo") or "")
+
+    con_chuan: list[tuple[int, dict[str, Any]]] = []
+    da_thay_hash: set[str] = set()
+    for idx, y_con in enumerate(cac_y_con, start=1):
+        if not isinstance(y_con, dict):
+            raise ValueError(f"Ý con thứ {idx} không hợp lệ.")  # noqa: TRY004
+        muc_con = dict(y_con)
+        if not muc_con.get("loai_cau"):
+            muc_con["loai_cau"] = loai_con_mac_dinh
+        bg_c = chuan_hoa_du_lieu_cau_hoi(
+            muc_con,
+            chuong_mac_dinh=chuong_cha,
+            bloom_mac_dinh=bloom_cha,
+            clo_mac_dinh=clo_cha,
+            noi_dung_cha=noi_dung_cha_tho,
+        )
+        if bg_c["dap_an"]["loai_cau"] != loai_con_mac_dinh:
+            raise ValueError(
+                f"Ý con thứ {idx} có loại {bg_c['dap_an']['loai_cau']} không khớp nhóm {loai_nhom}."
+            )
+        if bg_c["ma_bam"] in da_thay_hash:
+            raise ValueError(f"Ý con thứ {idx} bị trùng lặp nội dung với ý con trước đó.")
+        da_thay_hash.add(bg_c["ma_bam"])
+        tt_y = chuan_hoa_thu_tu_y(muc_con.get("thu_tu_y")) or idx
+        con_chuan.append((tt_y, bg_c))
+
+    bg_cha = _chuan_hoa_dong_cha(
+        du_lieu,
+        loai_nhom=loai_nhom,
+        chuong_mac_dinh=chuong_cha or con_chuan[0][1]["chuong"],
+        bloom_mac_dinh=bloom_cha or con_chuan[0][1]["ma_muc_do"],
+    )
+
+    con_moi = [
+        (tt_y, bg_c)
+        for tt_y, bg_c in con_chuan
+        if find_by_hash(bg_c["ma_bam"], ma_mon) is None
+    ]
+    if not con_moi:
+        trung = find_by_hash(con_chuan[0][1]["ma_bam"], ma_mon)
+        return {
+            "trang_thai": "TRUNG_HASH",
+            "ma_cau_hoi": trung["ma_cau_hoi"] if trung else None,
+        }
+
+    vectors = embed_many([bg_c["van_ban_embed"] for _, bg_c in con_moi])
+    ds_con_db = [
+        {
+            "chuong": bg_c["chuong"],
+            "ma_muc_do": bg_c["ma_muc_do"],
+            "noi_dung": bg_c["noi_dung"],
+            "ma_bam": bg_c["ma_bam"],
+            "vector": vec,
+            "ten_model": MODEL_NAME,
+            "dap_an": bg_c["dap_an"],
+            "thu_tu_y": tt_y,
+        }
+        for (tt_y, bg_c), vec in zip(con_moi, vectors)
+    ]
+    kq = insert_question_group(ma_mon, bg_cha, ds_con_db)
+    return {
+        "trang_thai": "DA_LUU",
+        "ma_cau_hoi": kq["ma_cau_cha"],
+        "ma_cau_cha": kq["ma_cau_cha"],
+        "cac_ma_con": kq["cac_ma_con"],
+    }
+
+
 def luu_mot_cau(du_lieu: dict[str, Any], ma_mon_hoc: str) -> dict[str, Any]:
-    """Lưu 1 câu từ Nguồn 1: chuẩn hóa -> kiểm tra hash -> tìm/tạo chương -> embed -> lưu."""
+    """Lưu 1 câu đơn hoặc 1 nhóm Cha–Con từ Nguồn 1 (API nhập tay)."""
+    loai_nhom = chuan_hoa_loai_cau(
+        du_lieu.get("loai_cau"),
+        du_lieu.get("lua_chon") if isinstance(du_lieu.get("lua_chon"), dict) else None,
+    )
+    if loai_nhom in LOAI_CAU_CHA:
+        return _luu_nhom_mot_cau(du_lieu, ma_mon_hoc, loai_nhom)
+
     ban_ghi = chuan_hoa_du_lieu_cau_hoi(du_lieu)
     trung = find_by_hash(ban_ghi["ma_bam"], ma_mon_hoc)
     if trung is not None:
         return {"trang_thai": "TRUNG_HASH", "ma_cau_hoi": trung["ma_cau_hoi"]}
 
     ma_chuong = find_or_create_chapter(ma_mon_hoc, ban_ghi["chuong"])
-    vec = embed_one(ban_ghi["noi_dung"])
+    vec = embed_one(ban_ghi["van_ban_embed"])
     return _chen_ban_ghi(ban_ghi, ma_chuong, vec, ma_mon_hoc)
 
 
@@ -286,6 +388,20 @@ def luu_nhieu_cau(
         thong_ke["tong"] += len(cac_con)
         if loi_nhom:
             continue
+        if len(cac_cha) == 0 and cac_con:
+            noi_dung_cha_meta = str(cac_con[0][2].get("noi_dung_cha") or "").strip()
+            if noi_dung_cha_meta and all(
+                str(c[2].get("noi_dung_cha") or "").strip() == noi_dung_cha_meta
+                for c in cac_con
+            ):
+                dong_cha_ao: dict[str, Any] = {
+                    "noi_dung": noi_dung_cha_meta,
+                    "loai_cau": cac_con[0][2].get("loai_nhom") or "",
+                    "kieu_hien_thi": cac_con[0][2].get("kieu_hien_thi") or "",
+                    "chuong": cac_con[0][2].get("chuong") or chuong_mac_dinh,
+                    "bloom": cac_con[0][2].get("bloom") or bloom_mac_dinh,
+                }
+                cac_cha.append((f"nhóm {ma_goc}", dong_cha_ao))
         if len(cac_cha) != 1:
             thong_ke["loi"].append(
                 f"Nhóm '{ma_goc}': cần đúng 1 dòng đề dẫn Cha (nhận {len(cac_cha)})."

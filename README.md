@@ -107,7 +107,7 @@ File mẫu gồm **94 câu** (69 trắc nghiệm, 25 tự luận) thuộc 7 chư
 
 ## Kiểm thử (Offline)
 
-Bộ test dùng Dependency Injection nên không cần bật Docker hay nạp mô hình AI (hiện có **97 passed**):
+Bộ test dùng Dependency Injection nên không cần bật Docker hay nạp mô hình AI (hiện có **108 passed**):
 
 ```bash
 python -m pytest tests/ -q
