@@ -6,9 +6,10 @@ Hệ thống quản lý ngân hàng câu hỏi thi thông minh: phát hiện câ
 
 | Module | Chức năng chính | Giao diện sử dụng |
 | --- | --- | --- |
-| 1. Nhập liệu & kiểm tra trùng (STS) | Nhập từng câu (MCQ / Tự luận, câu đơn & nhóm Cha–Con), import `.xlsx`/`.docx` và sub-tab chỉ-đọc **Kho câu hỏi** (lọc theo Chương, Bloom, Loại câu, từ khóa/ký hiệu `ILIKE`, phân trang theo đơn vị gốc); kiểm tra trùng 2 tầng SHA-256 Hash → Cosine trên pgvector kèm hậu kiểm bẫy | Web, API |
+| 1. Nhập liệu & kiểm tra trùng (STS) | Nhập từng câu (MCQ / Tự luận, câu đơn & nhóm Cha–Con), import `.xlsx`/`.docx`; kiểm tra trùng 2 tầng SHA-256 Hash → Cosine trên pgvector kèm hậu kiểm bẫy | Web, API |
 | 2. Tìm kiếm liên quan (STR) | Tra cứu ngữ nghĩa trong học phần đang chọn trên Web (API hỗ trợ lọc theo học phần hoặc toàn bộ); lọc cứng Chương/Loại câu; xếp hạng tinh theo độ tương đồng, Bloom và CLO | Web, API |
 | 3. Sinh đề thi tự động | Chọn câu theo ma trận (Bloom, nhiều chương, CLO, loại câu; hỗ trợ khối nguyên tử cho câu nhiều ý), tránh trùng ý trong đề, loại trừ N đề gần nhất, đảo nhiều mã đề, xuất Word biểu mẫu UNETI hoặc gói ZIP | Web, API |
+| Kho lưu trữ *(Tab Web)* | Gồm 2 sub-tab: **Kho câu hỏi** chỉ-đọc (lọc theo Chương, Bloom, Loại câu, từ khóa/ký hiệu `ILIKE`, phân trang theo đơn vị gốc) và **Kho đề thi** (xem lại, xuất Đề/Đáp án/ZIP `1..20` mã, xóa đề, nút 1 chạm **Dùng lại ma trận** sang Module 3) | Web |
 
 ## Yêu cầu môi trường
 

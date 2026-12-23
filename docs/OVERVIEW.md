@@ -24,7 +24,7 @@ flowchart LR
 
 | Tầng | Thư mục | Trách nhiệm |
 | --- | --- | --- |
-| Giao diện | [`frontend/`](../frontend/) | Giao diện tối giản, cỡ chữ 15px, tách gọn 5 module JS (`js/api.js`, `js/m1.js`, `js/m1_bank.js`, `js/m2.js`, `js/m3.js`) phục vụ đủ cả 3 chức năng và sub-tab Kho câu hỏi chỉ-đọc; gọi API tại `http://127.0.0.1:8000` |
+| Giao diện | [`frontend/`](../frontend/) | Giao diện tối giản, cỡ chữ 15px, tách gọn 6 module JS (`js/api.js`, `js/m1.js`, `js/m2.js`, `js/m3.js`, `js/archive_questions.js`, `js/archive_exams.js`) phục vụ 3 module AI và tab **Kho lưu trữ** (`Kho câu hỏi` chỉ-đọc + `Kho đề thi` hỗ trợ xuất file & `Dùng lại ma trận`); gọi API tại `http://127.0.0.1:8000` |
 | Xử lý | [`api/`](../api/), [`core/`](../core/) | `api/` kiểm tra hợp đồng dữ liệu (Pydantic) và trả HTTP/file; `core/` chứa toàn bộ thuật toán nghiệp vụ |
 | Dữ liệu | [`database/`](../database/) | Lược đồ 7 bảng, 5 chỉ mục và dữ liệu 4 mức Bloom khởi tạo |
 

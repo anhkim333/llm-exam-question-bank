@@ -320,8 +320,10 @@ textarea.ctrl { min-height: 84px; resize: vertical; }
 }
 .sym-key:hover { background: var(--navy); border-color: var(--navy); color: #ffffff; }
 
-/* Module 1C: Kho câu hỏi chỉ-đọc */
-.grid-1 { grid-template-columns: 1fr; }
+/* Kho lưu trữ (Kho câu hỏi & Kho đề thi) */
+.archive-bar { padding: 12px 18px; }
+.tabs-flush { margin-bottom: 0; padding-bottom: 0; border-bottom: none; }
+.item-card.is-selected { border-color: var(--navy); background: #eff6ff; }
 .bank-filter-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
 .bank-kw-row { display: flex; gap: 8px; align-items: center; }
 .bank-kw-row .ctrl { flex: 1; }

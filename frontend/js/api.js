@@ -2,7 +2,7 @@
   'use strict';
 
   const API_BASE = 'http://127.0.0.1:8000';
-  const state = { courses: [], chapters: [], blooms: [], selectedCourse: '' };
+  const state = { courses: [], chapters: [], blooms: [], selectedCourse: '', activeView: 'm1' };
   const listeners = [];
 
   const $ = (id) => document.getElementById(id);
@@ -158,8 +158,10 @@
 
   function switchView(name) {
     closeSymbolPopover();
+    state.activeView = name;
     document.querySelectorAll('.nav-btn').forEach((b) => b.classList.toggle('is-active', b.dataset.view === name));
-    ['m1', 'm2', 'm3'].forEach((v) => $(`view-${v}`).classList.toggle('is-hidden', v !== name));
+    ['m1', 'm2', 'm3', 'archive'].forEach((v) => $(`view-${v}`)?.classList.toggle('is-hidden', v !== name));
+    document.dispatchEvent(new CustomEvent('sqb:view', { detail: { view: name } }));
   }
 
   /* ---- Helper Popover ký tự Toán–CNTT Unicode dùng chung (M1, M2) ---- */
@@ -289,6 +291,7 @@
     refreshCatalog,
     onCatalogChange,
     currentCourseObj,
+    switchView,
     SYMBOL_GROUPS,
     insertAtCursor,
     toggleSymbolPopover,

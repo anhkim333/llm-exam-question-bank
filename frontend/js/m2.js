@@ -76,7 +76,7 @@
     if (!/[\p{L}\p{N}]/u.test(noi_dung)) {
       $('s-meta').textContent = 'Cần thêm chữ hoặc số';
       $('s-results').innerHTML =
-        '<div class="alert alert-warn">Tìm kiếm ngữ nghĩa cần có chữ hoặc số đi kèm ký hiệu (ví dụ: <b>P ∧ Q</b>, <b>O(n²)</b>). Nếu muốn lọc theo ký hiệu đơn lẻ, hãy dùng <b>Kho câu hỏi</b> ở Module 1.</div>';
+        '<div class="alert alert-warn">Tìm kiếm ngữ nghĩa cần có chữ hoặc số đi kèm ký hiệu (ví dụ: <b>P ∧ Q</b>, <b>O(n²)</b>). Nếu muốn lọc theo ký hiệu đơn lẻ, hãy dùng <b>Kho câu hỏi</b> ở tab <b>Kho lưu trữ</b>.</div>';
       return;
     }
 

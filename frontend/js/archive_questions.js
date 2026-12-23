@@ -13,7 +13,7 @@
     { ma_muc_do: 3, ten_muc_do: 'Vận dụng' }, { ma_muc_do: 4, ten_muc_do: 'Vận dụng cao' },
   ];
 
-  let activeTab = 'manual';
+  let activeArchiveTab = 'questions';
   let lastCourse = '';
   let currentPage = 1;
   let totalPages = 0;
@@ -22,6 +22,7 @@
   let bankReqId = 0;
 
   const partLetter = (idx) => (idx >= 0 && idx < 26 ? String.fromCharCode(97 + idx) : `y${idx + 1}`);
+  const isQuestionsVisible = () => state.activeView === 'archive' && activeArchiveTab === 'questions';
 
   function getGroupKindMeta(item) {
     const loai = String(item?.loai_cau || '').trim().toUpperCase();
@@ -159,24 +160,40 @@
     }
   }
 
-  function initBank() {
+  function switchArchiveTab(tabName) {
+    closeSymbolPopover();
+    activeArchiveTab = tabName;
+    document.querySelectorAll('[data-archivetab]').forEach((b) =>
+      b.classList.toggle('is-active', b.dataset.archivetab === tabName)
+    );
+    $('m1-bank')?.classList.toggle('is-hidden', tabName !== 'questions');
+    $('archive-exams')?.classList.toggle('is-hidden', tabName !== 'exams');
+    document.dispatchEvent(new CustomEvent('sqb:archivetab', { detail: { tab: tabName } }));
+    if (tabName === 'questions' && state.activeView === 'archive') {
+      loadBank(1);
+    }
+  }
+
+  function initArchiveQuestions() {
     if (!$('m1-bank')) return;
     syncFilterOptions(true);
+
+    document.querySelectorAll('[data-archivetab]').forEach((b) =>
+      b.addEventListener('click', () => switchArchiveTab(b.dataset.archivetab))
+    );
+
+    document.addEventListener('sqb:view', (e) => {
+      if (e.detail?.view === 'archive' && activeArchiveTab === 'questions') {
+        loadBank(1);
+      }
+    });
 
     onCatalogChange(() => {
       const changed = state.selectedCourse !== lastCourse;
       lastCourse = state.selectedCourse;
       syncFilterOptions(changed);
       currentPage = 1;
-      if (activeTab === 'bank') loadBank(1);
-    });
-
-    document.addEventListener('sqb:m1tab', (e) => {
-      activeTab = e.detail?.tab || 'manual';
-      closeSymbolPopover();
-      if (activeTab === 'bank') {
-        loadBank(1);
-      }
+      if (isQuestionsVisible()) loadBank(1);
     });
 
     $('bank-filter-form').addEventListener('submit', (e) => {
@@ -215,5 +232,5 @@
     });
   }
 
-  document.addEventListener('DOMContentLoaded', initBank);
+  document.addEventListener('DOMContentLoaded', initArchiveQuestions);
 })();
