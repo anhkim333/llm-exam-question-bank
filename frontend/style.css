@@ -226,6 +226,92 @@ textarea.ctrl { min-height: 84px; resize: vertical; }
 .toast-warn { background: var(--warn-bg); color: var(--warn-text); border-color: var(--warn-line); }
 .toast-err { background: var(--err-bg); color: var(--err-text); border-color: var(--err-line); }
 
+/* Module 1: Form 2 tầng, Ý con động, Import gom khối & Popover ký tự */
+.seg-group { display: flex; gap: 6px; flex-wrap: wrap; }
+.mode-note {
+  padding: 7px 10px;
+  border-radius: 6px;
+  background: var(--bg);
+  border-left: 3px solid var(--navy);
+  font-size: 13.5px;
+  color: var(--muted);
+}
+.field-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.field-label { font-weight: 600; font-size: 14px; }
+
+.child-card {
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--bg);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.child-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; }
+.child-actions { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.btn-xs { min-height: 28px; padding: 0 9px; font-size: 13px; }
+
+.tbl tr.row-group-parent { background: #f1f5f9; font-weight: 600; }
+.tbl tr.row-group-parent:hover { background: #e2e8f0; }
+.tbl tr.row-group-child td.cell-child-content { padding-left: 24px; }
+.child-indent-tag { color: var(--navy); font-weight: 600; margin-right: 4px; }
+.tbl td.cell-text { white-space: pre-wrap; }
+.sts-parent-ctx {
+  padding: 6px 8px;
+  border-radius: 4px;
+  background: var(--bg);
+  border-left: 3px solid var(--line);
+  font-size: 13px;
+  color: var(--muted);
+  white-space: pre-wrap;
+}
+
+.sym-btn {
+  min-width: 28px;
+  height: 26px;
+  padding: 0 7px;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  background: var(--card);
+  color: var(--navy);
+  font: inherit;
+  font-size: 14px;
+  font-weight: 700;
+  line-height: 1;
+  cursor: pointer;
+}
+.sym-btn:hover { background: #eff6ff; border-color: var(--navy); }
+.sym-popover {
+  position: fixed;
+  z-index: 60;
+  width: 312px;
+  max-width: calc(100vw - 16px);
+  padding: 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--card);
+  box-shadow: 0 8px 24px rgba(15, 23, 42, 0.16);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.sym-group-title { font-size: 12px; font-weight: 700; color: var(--muted); margin-bottom: 4px; }
+.sym-grid { display: flex; flex-wrap: wrap; gap: 4px; }
+.sym-key {
+  min-width: 32px;
+  height: 30px;
+  padding: 0 6px;
+  border: 1px solid var(--line-soft);
+  border-radius: 5px;
+  background: var(--bg);
+  color: var(--text);
+  font: inherit;
+  font-size: 14px;
+  cursor: pointer;
+}
+.sym-key:hover { background: var(--navy); border-color: var(--navy); color: #ffffff; }
+
 @media (max-width: 980px) {
   .grid-2, .grid-opt, .q-opts { grid-template-columns: 1fr; }
   .side-sticky { position: static; }

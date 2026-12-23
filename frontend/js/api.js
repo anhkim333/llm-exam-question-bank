@@ -156,8 +156,101 @@
   }
 
   function switchView(name) {
+    closeSymbolPopover();
     document.querySelectorAll('.nav-btn').forEach((b) => b.classList.toggle('is-active', b.dataset.view === name));
     ['m1', 'm2', 'm3'].forEach((v) => $(`view-${v}`).classList.toggle('is-hidden', v !== name));
+  }
+
+  /* ---- Helper Popover ký tự Toán–CNTT Unicode dùng chung (M1, M2) ---- */
+  const SYMBOL_GROUPS = [
+    {
+      title: 'Toán & Độ phức tạp',
+      items: ['≤', '≥', '≠', '≈', '±', '×', '÷', '∞', '∑', '∏', '√', '→', '↔', '²', '³', 'ⁿ', 'ᵢ', 'ⱼ', 'log₂'],
+    },
+    {
+      title: 'Đại số quan hệ & Logic',
+      items: ['σ', 'π', '⋈', '∪', '∩', '−', '∀', '∃', '∈', '∉', '⊂', '⊆', '∅', '∧', '∨', '¬', '⇒', '⇔'],
+    },
+  ];
+
+  let symPopoverEl = null;
+  let symActiveTarget = null;
+  let symActiveBtn = null;
+
+  function insertAtCursor(el, text) {
+    if (!el || typeof el.value !== 'string') return;
+    const val = el.value;
+    const start = typeof el.selectionStart === 'number' ? el.selectionStart : val.length;
+    const end = typeof el.selectionEnd === 'number' ? el.selectionEnd : val.length;
+    el.value = val.slice(0, start) + text + val.slice(end);
+    const nextPos = start + text.length;
+    el.focus();
+    if (typeof el.setSelectionRange === 'function') {
+      el.setSelectionRange(nextPos, nextPos);
+    }
+    el.dispatchEvent(new Event('input', { bubbles: true }));
+  }
+
+  function closeSymbolPopover() {
+    if (symPopoverEl) symPopoverEl.classList.add('is-hidden');
+    symActiveTarget = null;
+    symActiveBtn = null;
+  }
+
+  function ensureSymbolPopover() {
+    if (symPopoverEl) return symPopoverEl;
+    const pop = document.createElement('div');
+    pop.className = 'sym-popover is-hidden';
+    pop.setAttribute('role', 'dialog');
+    pop.setAttribute('aria-label', 'Bảng ký tự Toán – CNTT');
+    pop.innerHTML = SYMBOL_GROUPS.map((g) => `
+      <div>
+        <div class="sym-group-title">${esc(g.title)}</div>
+        <div class="sym-grid">${g.items.map((sym) => `<button class="sym-key" type="button" data-sym="${esc(sym)}">${esc(sym)}</button>`).join('')}</div>
+      </div>`).join('');
+
+    pop.addEventListener('mousedown', (e) => {
+      if (e.target.closest('.sym-key')) e.preventDefault();
+    });
+    pop.addEventListener('click', (e) => {
+      const btn = e.target.closest('.sym-key');
+      if (!btn || !symActiveTarget) return;
+      insertAtCursor(symActiveTarget, btn.dataset.sym || '');
+    });
+    document.addEventListener('mousedown', (e) => {
+      if (!symPopoverEl || symPopoverEl.classList.contains('is-hidden')) return;
+      if (symPopoverEl.contains(e.target) || (symActiveBtn && symActiveBtn.contains(e.target))) return;
+      closeSymbolPopover();
+    });
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') closeSymbolPopover();
+    });
+    document.body.appendChild(pop);
+    symPopoverEl = pop;
+    return pop;
+  }
+
+  function toggleSymbolPopover(triggerBtn, targetEl) {
+    if (!triggerBtn || !targetEl) return;
+    const pop = ensureSymbolPopover();
+    if (!pop.classList.contains('is-hidden') && symActiveBtn === triggerBtn) {
+      closeSymbolPopover();
+      return;
+    }
+    symActiveBtn = triggerBtn;
+    symActiveTarget = targetEl;
+    pop.classList.remove('is-hidden');
+
+    const rect = triggerBtn.getBoundingClientRect();
+    const popW = pop.offsetWidth || 312;
+    const popH = pop.offsetHeight || 220;
+    const left = Math.max(8, Math.min(rect.right - popW, window.innerWidth - popW - 8));
+    const spaceBelow = window.innerHeight - rect.bottom;
+    const top = spaceBelow >= popH + 8
+      ? rect.bottom + 6
+      : Math.max(8, rect.top - popH - 6);
+    pop.style.left = `${Math.round(left)}px`;
+    pop.style.top = `${Math.round(top)}px`;
   }
 
   async function initApp() {
@@ -184,6 +277,21 @@
     }
   }
 
-  window.SQB = { $, esc, state, api, downloadFile, toast, setBusy, refreshCatalog, onCatalogChange, currentCourseObj };
+  window.SQB = {
+    $,
+    esc,
+    state,
+    api,
+    downloadFile,
+    toast,
+    setBusy,
+    refreshCatalog,
+    onCatalogChange,
+    currentCourseObj,
+    SYMBOL_GROUPS,
+    insertAtCursor,
+    toggleSymbolPopover,
+    closeSymbolPopover,
+  };
   document.addEventListener('DOMContentLoaded', initApp);
 })();

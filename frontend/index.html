@@ -40,18 +40,29 @@
 
         <!-- Tab 1A: Nhập tay -->
         <div id="m1-manual" class="stack">
-          <div class="row-between">
-            <div class="radio-group">
-              <label><input type="radio" name="q-type" value="MCQ" checked /> Trắc nghiệm (4 phương án)</label>
-              <label><input type="radio" name="q-type" value="ESSAY" /> Tự luận</label>
+          <div class="stack-xs">
+            <div class="row-between wrap">
+              <div class="radio-group" aria-label="Loại câu hỏi chính">
+                <label><input type="radio" name="q-base-type" value="MCQ" checked /> Trắc nghiệm</label>
+                <label><input type="radio" name="q-base-type" value="ESSAY" /> Tự luận</label>
+              </div>
+              <span id="q-counter" class="muted small-text">0 / 5000</span>
             </div>
-            <span id="q-counter" class="muted">0 / 2000</span>
+            <div id="q-structure-group" class="seg-group" role="group" aria-label="Cấu trúc câu hỏi">
+              <button class="chip is-active" type="button" data-structure="single">Câu đơn</button>
+              <button class="chip" type="button" data-structure="multi">Nhiều ý</button>
+              <button class="chip" type="button" data-structure="cluster">Câu chùm</button>
+            </div>
+            <div id="q-mode-note" class="mode-note is-hidden"></div>
           </div>
 
-          <label class="field">
-            <span>Nội dung câu hỏi <b>*</b></span>
-            <textarea id="q-content" class="ctrl" rows="4" maxlength="2000" placeholder="Nhập nội dung câu hỏi..."></textarea>
-          </label>
+          <div class="field">
+            <div class="field-head">
+              <label for="q-content" class="field-label"><span id="q-content-label">Nội dung câu hỏi</span> <b>*</b></label>
+              <button class="sym-btn" type="button" data-sym-target="q-content" title="Chèn ký tự Toán – CNTT" aria-label="Chèn ký tự Toán – CNTT">&sum;</button>
+            </div>
+            <textarea id="q-content" class="ctrl" rows="4" maxlength="5000" placeholder="Nhập nội dung câu hỏi..."></textarea>
+          </div>
 
           <div id="q-mcq-box" class="stack-sm">
             <span class="label-title">Phương án trả lời (chọn chấm tròn để đánh dấu đáp án đúng) <b>*</b></span>
@@ -64,18 +75,29 @@
           </div>
 
           <div id="q-essay-box" class="is-hidden">
-            <label class="field">
-              <span>Gợi ý đáp án / Hướng dẫn chấm (tùy chọn)</span>
+            <div class="field">
+              <div class="field-head">
+                <label for="q-essay-answer" class="field-label">Gợi ý đáp án / Hướng dẫn chấm (tùy chọn)</label>
+                <button class="sym-btn" type="button" data-sym-target="q-essay-answer" title="Chèn ký tự Toán – CNTT" aria-label="Chèn ký tự Toán – CNTT">&sum;</button>
+              </div>
               <textarea id="q-essay-answer" class="ctrl" rows="3" placeholder="Nhập ý chính chấm điểm..."></textarea>
-            </label>
+            </div>
           </div>
 
-          <div class="grid-3">
+          <div id="q-children-box" class="stack-sm is-hidden">
+            <div class="row-between wrap">
+              <span id="q-children-title" class="label-title">Danh sách ý con <b>*</b></span>
+              <button id="btn-add-child" class="btn btn-outline btn-sm" type="button">+ Thêm ý con</button>
+            </div>
+            <div id="q-children-list" class="stack-sm"></div>
+          </div>
+
+          <div id="q-meta-grid" class="grid-4">
             <label class="field">
               <span>Chương / Chủ đề <b>*</b></span>
               <input id="q-chapter" class="ctrl" list="chapter-list" placeholder="Ví dụ: 1 hoặc tên chương" />
             </label>
-            <label class="field">
+            <label id="q-bloom-wrap" class="field">
               <span>Mức độ Bloom <b>*</b></span>
               <select id="q-bloom" class="ctrl">
                 <option value="1">1 - Nhận biết</option>
@@ -84,7 +106,7 @@
                 <option value="4">4 - Vận dụng cao</option>
               </select>
             </label>
-            <label class="field">
+            <label id="q-clo-wrap" class="field">
               <span>Chuẩn đầu ra (CLO)</span>
               <select id="q-clo" class="ctrl">
                 <option value="">Không chọn</option>
@@ -93,6 +115,10 @@
                 <option value="CLO3">CLO3</option>
                 <option value="CLO4">CLO4</option>
               </select>
+            </label>
+            <label id="q-weight-wrap" class="field">
+              <span>Trọng số (tùy chọn)</span>
+              <input id="q-weight" class="ctrl" type="number" step="0.25" min="0.01" placeholder="Mặc định đều" />
             </label>
           </div>
 
