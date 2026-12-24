@@ -28,11 +28,13 @@ class _FakeCursor:
         fetchone_values: list[Any] | None = None,
         fetchall_values: list[list[Any]] | None = None,
         raise_on_execute: BaseException | None = None,
+        rowcount: int = 1,
     ) -> None:
         self.calls: list[tuple[str, Any]] = []
         self._fetchone_values = list(fetchone_values or [])
         self._fetchall_values = list(fetchall_values or [])
         self._raise_on_execute = raise_on_execute
+        self.rowcount = rowcount
 
     def execute(self, sql: str, params: Any = None) -> None:
         self.calls.append((sql, params))
@@ -1410,6 +1412,394 @@ def test_api_get_cau_hoi_tra_json_chuan_va_kiem_tra_bien_tham_so(
     assert data["danh_sach"][1]["kieu_hien_thi"] == "chum"
     assert data["danh_sach"][1]["cac_y_con"][0]["ma_hien_thi"] == "EX-01"
     assert data["danh_sach"][1]["cac_y_con"][1]["ma_hien_thi"] == "DSA-0012"
+
+
+def test_db_list_questions_tra_so_de_dang_dung_va_tuong_thich_fake_cursor(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    cur = _FakeCursor(
+        fetchone_values=[(2, 3)],
+        fetchall_values=[
+            [
+                (
+                    20,
+                    "DSA",
+                    1,
+                    1,
+                    "Chương 1",
+                    2,
+                    "Thông hiểu",
+                    "CLO1",
+                    "MCQ",
+                    "",
+                    "Stack là gì?",
+                    {"loai_cau": "MCQ", "dap_an_dung": "A", "lua_chon": {"A": "1", "B": "2", "C": "3", "D": "4"}},
+                    "2026-01-02T00:00:00+00:00",
+                    2,
+                ),
+                (
+                    10,
+                    "DSA",
+                    2,
+                    2,
+                    "Chương 2",
+                    1,
+                    "Nhận biết",
+                    "",
+                    "GROUP_ESSAY",
+                    "",
+                    "Đề dẫn nhóm",
+                    {"loai_cau": "GROUP_ESSAY"},
+                    "2026-01-01T00:00:00+00:00",
+                    3,
+                ),
+            ],
+            [
+                (
+                    11,
+                    10,
+                    1,
+                    "DSA",
+                    2,
+                    2,
+                    "Chương 2",
+                    2,
+                    "Thông hiểu",
+                    "CLO2",
+                    "ESSAY",
+                    "Ý 1",
+                    {"loai_cau": "ESSAY", "dap_an_dung": "HD 1"},
+                ),
+            ],
+        ],
+    )
+    _patch_cursor(monkeypatch, cur)
+
+    kq = db.list_questions("DSA", trang=1, kich_thuoc_trang=20)
+    assert len(cur.calls) == 3
+    assert "chi_tiet_de_thi" in cur.calls[1][0]
+    assert kq["danh_sach"][0]["so_de_dang_dung"] == 2
+    assert kq["danh_sach"][1]["so_de_dang_dung"] == 3
+
+
+def test_db_va_api_delete_cau_hoi_xoa_mem_don_nhom_va_chan_y_con(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from fastapi.testclient import TestClient
+
+    from api import main as main_mod
+
+    # 1. Xóa mềm câu đơn
+    cur_don = _FakeCursor(fetchone_values=[(20, None, "MCQ", True)], rowcount=1)
+    _patch_cursor(monkeypatch, cur_don)
+    kq_don = db.soft_delete_question(20)
+    assert kq_don == {"da_xoa": True, "ma_cau_hoi": 20, "la_nhom": False, "so_ban_ghi_an": 1}
+    assert "UPDATE cau_hoi" in cur_don.calls[1][0]
+    assert "DELETE FROM" not in cur_don.calls[1][0].upper()
+
+    # 2. Xóa mềm khối nhóm (ẩn cả Cha và các ý con trong 1 lệnh UPDATE)
+    cur_nhom = _FakeCursor(fetchone_values=[(10, None, "GROUP_ESSAY", True)], rowcount=3)
+    _patch_cursor(monkeypatch, cur_nhom)
+    kq_nhom = db.soft_delete_question(10)
+    assert kq_nhom == {"da_xoa": True, "ma_cau_hoi": 10, "la_nhom": True, "so_ban_ghi_an": 3}
+    assert "ma_cau_cha = %s" in cur_nhom.calls[1][0]
+
+    # 3. Từ chối xóa lẻ ý con -> ValueError (API trả 400)
+    cur_con = _FakeCursor(fetchone_values=[(11, 10, "ESSAY", True)])
+    _patch_cursor(monkeypatch, cur_con)
+    with pytest.raises(ValueError, match="nhóm gốc"):
+        db.soft_delete_question(11)
+
+    # 4. Không tồn tại hoặc đã xóa mềm trước đó -> None (API trả 404)
+    cur_404 = _FakeCursor(fetchone_values=[(99, None, "MCQ", False)])
+    _patch_cursor(monkeypatch, cur_404)
+    assert db.soft_delete_question(99) is None
+
+    # 5. Qua HTTP API
+    client = TestClient(main_mod.app, raise_server_exceptions=False)
+    _patch_cursor(monkeypatch, _FakeCursor(fetchone_values=[None]))
+    assert client.delete("/api/cau-hoi/999").status_code == 404
+
+    _patch_cursor(monkeypatch, _FakeCursor(fetchone_values=[(11, 10, "ESSAY", True)]))
+    assert client.delete("/api/cau-hoi/11").status_code == 400
+
+    _patch_cursor(monkeypatch, _FakeCursor(fetchone_values=[(10, None, "GROUP_MCQ", True)], rowcount=3))
+    res_ok = client.delete("/api/cau-hoi/10")
+    assert res_ok.status_code == 200
+    assert res_ok.json()["so_ban_ghi_an"] == 3
+
+
+def test_put_cau_hoi_don_rehash_reembed_va_bao_toan_metadata(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from fastapi.testclient import TestClient
+
+    from api import main as main_mod
+    from core.clean import clean_question
+    from core.ingestion import import_data
+
+    don_goc = {
+        "ma_cau_hoi": 20,
+        "ma_cau_cha": None,
+        "la_nhom": False,
+        "ma_mon_hoc": "DSA",
+        "ma_chuong": 1,
+        "thu_tu_chuong": 1,
+        "ten_chuong": "Chương 1",
+        "ma_muc_do": 1,
+        "ten_muc_do": "Nhận biết",
+        "clo": "CLO1",
+        "loai_cau": "MCQ",
+        "kieu_hien_thi": "",
+        "noi_dung": "Stack hoạt động theo nguyên tắc nào?",
+        "dap_an": {
+            "loai_cau": "MCQ",
+            "clo": "CLO1",
+            "dap_an_dung": "B",
+            "lua_chon": {"A": "FIFO", "B": "LIFO", "C": "Tree", "D": "Heap"},
+            "ma_cau_hoi_excel": "EX-020",
+            "muc_do_van_dung": "Cơ bản",
+        },
+        "co_vector": True,
+        "so_de_dang_dung": 1,
+        "ngay_tao": "2026-01-01T00:00:00+00:00",
+        "cac_y_con": [],
+    }
+
+    embedded: list[str] = []
+    saved_updates: list[dict[str, Any]] = []
+
+    monkeypatch.setattr(import_data, "get_question_unit_for_edit", lambda mid: don_goc if mid == 20 else None)
+    monkeypatch.setattr(import_data, "chapter_belongs_to_subject", lambda ch, mon: ch == 2 and mon == "DSA")
+    monkeypatch.setattr(import_data, "find_by_hash_excluding_ids", lambda *a, **k: None)
+    monkeypatch.setattr(
+        import_data,
+        "embed_one",
+        lambda t: (embedded.append(t), np.ones(db.VECTOR_DIM, dtype=np.float32))[1],
+    )
+
+    def _fake_update_unit(
+        ma_cau_hoi: int,
+        cap_nhat_cha: dict[str, Any],
+        ds_con: list[dict[str, Any]] | None = None,
+    ) -> dict[str, Any]:
+        saved_updates.append({"id": ma_cau_hoi, "cha": cap_nhat_cha, "con": ds_con})
+        return {
+            **don_goc,
+            "ma_chuong": cap_nhat_cha["ma_chuong"],
+            "ma_muc_do": cap_nhat_cha["ma_muc_do"],
+            "noi_dung": cap_nhat_cha["noi_dung"],
+            "dap_an": cap_nhat_cha["dap_an"],
+            "clo": cap_nhat_cha["dap_an"].get("clo", ""),
+        }
+
+    monkeypatch.setattr(import_data, "update_question_unit", _fake_update_unit)
+
+    client = TestClient(main_mod.app, raise_server_exceptions=False)
+    res = client.put(
+        "/api/cau-hoi/20",
+        json={
+            "noi_dung": "Ngăn xếp (Stack)\nhoạt động theo nguyên lý nào?",
+            "ma_chuong": 2,
+            "bloom": 2,
+            "clo": "CLO2",
+            "trong_so": 1.5,
+            "lua_chon": {"A": "FIFO", "B": "LIFO (Vào sau ra trước)", "C": "LILO", "D": "Ngẫu nhiên"},
+            "dap_an": "B",
+        },
+    )
+    assert res.status_code == 200, res.text
+    body = res.json()
+    assert body["trang_thai"] == "DA_CAP_NHAT"
+    assert body["da_tinh_lai_vector"] is True
+    assert embedded == ["Ngăn xếp (Stack) hoạt động theo nguyên lý nào?"]
+    assert saved_updates[0]["cha"]["ma_bam"] == clean_question(
+        "Ngăn xếp (Stack)\nhoạt động theo nguyên lý nào?",
+        "LIFO (Vào sau ra trước)",
+    )["content_hash"]
+    assert saved_updates[0]["cha"]["dap_an"]["ma_cau_hoi_excel"] == "EX-020"
+    assert saved_updates[0]["cha"]["dap_an"]["trong_so"] == 1.5
+    assert body["don_vi"]["ma_hien_thi"] == "EX-020"
+    assert body["don_vi"]["so_de_dang_dung"] == 1
+
+    # Chương không thuộc học phần -> 400
+    res_bad_ch = client.put(
+        "/api/cau-hoi/20",
+        json={
+            "noi_dung": "Stack là gì?",
+            "ma_chuong": 99,
+            "bloom": 1,
+            "lua_chon": {"A": "1", "B": "2", "C": "3", "D": "4"},
+            "dap_an": "A",
+        },
+    )
+    assert res_bad_ch.status_code == 400
+
+    # Không tồn tại -> 404
+    assert client.put(
+        "/api/cau-hoi/999",
+        json={"noi_dung": "Test", "ma_chuong": 2, "bloom": 1},
+    ).status_code == 404
+
+
+def test_put_cau_hoi_nhom_cascade_reembed_va_dong_bo_chuong_bloom(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from fastapi.testclient import TestClient
+
+    from api import main as main_mod
+    from core.ingestion import import_data
+
+    nhom_goc = {
+        "ma_cau_hoi": 100,
+        "ma_cau_cha": None,
+        "la_nhom": True,
+        "ma_mon_hoc": "DSA",
+        "ma_chuong": 2,
+        "thu_tu_chuong": 2,
+        "ten_chuong": "Chương 2",
+        "ma_muc_do": 2,
+        "ten_muc_do": "Thông hiểu",
+        "clo": "",
+        "loai_cau": "GROUP_ESSAY",
+        "kieu_hien_thi": "chum",
+        "noi_dung": "Ngữ liệu cũ về hàng đợi.",
+        "dap_an": {"loai_cau": "GROUP_ESSAY", "kieu_hien_thi": "chum"},
+        "co_vector": False,
+        "so_de_dang_dung": 2,
+        "ngay_tao": "2026-01-01T00:00:00+00:00",
+        "cac_y_con": [
+            {
+                "ma_cau_hoi": 101,
+                "ma_cau_cha": 100,
+                "thu_tu_y": 1,
+                "ma_mon_hoc": "DSA",
+                "ma_chuong": 2,
+                "thu_tu_chuong": 2,
+                "ten_chuong": "Chương 2",
+                "ma_muc_do": 2,
+                "ten_muc_do": "Thông hiểu",
+                "clo": "CLO2",
+                "loai_cau": "ESSAY",
+                "noi_dung": "Mô tả thao tác enqueue.",
+                "dap_an": {"loai_cau": "ESSAY", "clo": "CLO2", "dap_an_dung": "HD 1"},
+                "co_vector": True,
+            },
+            {
+                "ma_cau_hoi": 102,
+                "ma_cau_cha": 100,
+                "thu_tu_y": 2,
+                "ma_mon_hoc": "DSA",
+                "ma_chuong": 2,
+                "thu_tu_chuong": 2,
+                "ten_chuong": "Chương 2",
+                "ma_muc_do": 3,
+                "ten_muc_do": "Vận dụng",
+                "clo": "CLO3",
+                "loai_cau": "ESSAY",
+                "noi_dung": "Phân tích độ phức tạp.",
+                "dap_an": {"loai_cau": "ESSAY", "clo": "CLO3", "dap_an_dung": "HD 2"},
+                "co_vector": True,
+            },
+        ],
+    }
+
+    embed_batch: list[list[str]] = []
+    captured: dict[str, Any] = {}
+
+    monkeypatch.setattr(import_data, "get_question_unit_for_edit", lambda mid: nhom_goc if mid == 100 else None)
+    monkeypatch.setattr(import_data, "chapter_belongs_to_subject", lambda ch, mon: ch in (2, 3) and mon == "DSA")
+    monkeypatch.setattr(import_data, "find_by_hash_excluding_ids", lambda *a, **k: None)
+    monkeypatch.setattr(
+        import_data,
+        "embed_many",
+        lambda texts: (
+            embed_batch.append(list(texts)),
+            np.ones((len(texts), db.VECTOR_DIM), dtype=np.float32),
+        )[1],
+    )
+
+    def _fake_update_unit(
+        ma_cau_hoi: int,
+        cap_nhat_cha: dict[str, Any],
+        ds_con: list[dict[str, Any]] | None = None,
+    ) -> dict[str, Any]:
+        captured.update({"id": ma_cau_hoi, "cha": cap_nhat_cha, "con": ds_con or []})
+        return {
+            **nhom_goc,
+            "ma_chuong": cap_nhat_cha["ma_chuong"],
+            "ma_muc_do": cap_nhat_cha["ma_muc_do"],
+            "noi_dung": cap_nhat_cha["noi_dung"],
+            "cac_y_con": [
+                {
+                    **nhom_goc["cac_y_con"][i],
+                    "ma_chuong": c["ma_chuong"],
+                    "ma_muc_do": c["ma_muc_do"],
+                    "noi_dung": c["noi_dung"],
+                    "dap_an": c["dap_an"],
+                }
+                for i, c in enumerate(ds_con or [])
+            ],
+        }
+
+    monkeypatch.setattr(import_data, "update_question_unit", _fake_update_unit)
+
+    client = TestClient(main_mod.app, raise_server_exceptions=False)
+
+    # Sửa Đề dẫn Cha + chuyển Chương sang 3 + đổi Bloom ý con 1 sang 4 -> cascade embed_many cả 2 ý con
+    res = client.put(
+        "/api/cau-hoi/100",
+        json={
+            "noi_dung": "Ngữ liệu mới về hàng đợi vòng (Circular Queue).",
+            "ma_chuong": 3,
+            "cac_y_con": [
+                {
+                    "ma_cau_hoi": 101,
+                    "noi_dung": "Mô tả thao tác enqueue.",
+                    "bloom": 4,
+                    "clo": "CLO2",
+                    "trong_so": 2.0,
+                    "dap_an": "HD mới 1",
+                },
+                {
+                    "ma_cau_hoi": 102,
+                    "noi_dung": "Phân tích độ phức tạp.",
+                    "bloom": 3,
+                    "clo": "CLO3",
+                    "dap_an": "HD mới 2",
+                },
+            ],
+        },
+    )
+    assert res.status_code == 200, res.text
+    assert res.json()["da_tinh_lai_vector"] is True
+    assert embed_batch == [
+        [
+            "Mô tả thao tác enqueue. | Ngữ liệu mới về hàng đợi vòng (Circular Queue).",
+            "Phân tích độ phức tạp. | Ngữ liệu mới về hàng đợi vòng (Circular Queue).",
+        ]
+    ]
+    # Dòng Cha luôn giữ vector=None, đồng bộ ma_chuong=3 và ma_muc_do=4 (theo ý con đầu tiên)
+    assert captured["cha"]["vector"] is None
+    assert captured["cha"]["ten_model"] is None
+    assert captured["cha"]["ma_chuong"] == 3
+    assert captured["cha"]["ma_muc_do"] == 4
+    # Toàn bộ ý con đồng bộ ma_chuong=3 và có vector mới
+    assert [c["ma_chuong"] for c in captured["con"]] == [3, 3]
+    assert all(c["vector"] is not None for c in captured["con"])
+
+    # Lệch tập ID ý con (thiếu 102) -> 400
+    res_bad_children = client.put(
+        "/api/cau-hoi/100",
+        json={
+            "noi_dung": "Ngữ liệu mới",
+            "ma_chuong": 3,
+            "cac_y_con": [
+                {"ma_cau_hoi": 101, "noi_dung": "Mô tả thao tác enqueue.", "bloom": 2, "dap_an": "HD"},
+            ],
+        },
+    )
+    assert res_bad_children.status_code == 400
 
 
 

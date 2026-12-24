@@ -340,6 +340,48 @@ def _la_tu_luan_chum(ds_cau: Sequence[Any]) -> bool:
     return str(_lay_truong_cau(ds_cau[0], "kieu_hien_thi", "")).strip().lower() == "chum"
 
 
+def _dat_style_khung_ngu_lieu(bang: Any) -> None:
+    """Định dạng bảng 1 ô cho khối ngữ liệu câu chùm: nền xám nhạt, viền trái đậm, chống tách trang."""
+    tbl_pr = bang._tbl.tblPr
+    borders = OxmlElement("w:tblBorders")
+    cau_hinh_vien = {
+        "top": ("single", "4", "CBD5E1"),
+        "left": ("single", "20", "1E3A5F"),
+        "bottom": ("single", "4", "CBD5E1"),
+        "right": ("single", "4", "CBD5E1"),
+        "insideH": ("none", None, None),
+        "insideV": ("none", None, None),
+    }
+    for canh, (val, sz, color) in cau_hinh_vien.items():
+        el = OxmlElement(f"w:{canh}")
+        el.set(qn("w:val"), val)
+        if sz is not None:
+            el.set(qn("w:sz"), sz)
+        if color is not None:
+            el.set(qn("w:color"), color)
+        borders.append(el)
+    tbl_pr.append(borders)
+
+    row = bang.rows[0]
+    tr_pr = row._tr.get_or_add_trPr()
+    tr_pr.append(OxmlElement("w:cantSplit"))
+
+    tc_pr = row.cells[0]._tc.get_or_add_tcPr()
+    shd = OxmlElement("w:shd")
+    shd.set(qn("w:val"), "clear")
+    shd.set(qn("w:color"), "auto")
+    shd.set(qn("w:fill"), "F3F4F6")
+    tc_pr.append(shd)
+
+    tc_mar = OxmlElement("w:tcMar")
+    for canh, dxa in (("top", "110"), ("left", "180"), ("bottom", "110"), ("right", "140")):
+        mar_el = OxmlElement(f"w:{canh}")
+        mar_el.set(qn("w:w"), dxa)
+        mar_el.set(qn("w:type"), "dxa")
+        tc_mar.append(mar_el)
+    tc_pr.append(tc_mar)
+
+
 def _ghi_ngu_lieu_chum(
     doc: Any, noi_dung_cha: str, bat_dau: int, so_cau: int
 ) -> None:
@@ -349,18 +391,28 @@ def _ghi_ngu_lieu_chum(
         if so_cau > 1
         else f"Dùng ngữ liệu sau cho câu {bat_dau}:"
     )
-    _them_doan(
-        doc,
-        nhan_dan,
-        co_chu=12,
-        dam=True,
-        nghieng=True,
-        khoang_truoc=6.0,
-        khoang_sau=2.0,
-    )
+    p_dem = _them_doan(doc, "", khoang_truoc=0.0, khoang_sau=2.0)
+    p_dem.paragraph_format.line_spacing = Pt(4.0)
+
+    bang = doc.add_table(rows=1, cols=1)
+    bang.alignment = WD_TABLE_ALIGNMENT.CENTER
+    _dat_bo_cuc_bang_co_dinh(bang, (sum(_DO_RONG_COT_TIEU_DE_CM),))
+    _dat_style_khung_ngu_lieu(bang)
+
+    o = bang.rows[0].cells[0]
+    p_tieu_de = o.paragraphs[0]
+    p_tieu_de.alignment = WD_ALIGN_PARAGRAPH.LEFT
+    p_tieu_de.paragraph_format.space_before = Pt(0.0)
+    p_tieu_de.paragraph_format.space_after = Pt(3.0 if noi_dung_cha else 0.0)
+    p_tieu_de.paragraph_format.keep_with_next = bool(noi_dung_cha)
+    _them_run(p_tieu_de, nhan_dan, co_chu=12, dam=True, nghieng=False)
+
     if noi_dung_cha:
-        p_dan = _them_doan(doc, noi_dung_cha, co_chu=12, khoang_sau=3.0)
-        p_dan.paragraph_format.left_indent = Cm(0.3)
+        p_dan = o.add_paragraph()
+        p_dan.alignment = WD_ALIGN_PARAGRAPH.LEFT
+        p_dan.paragraph_format.space_before = Pt(0.0)
+        p_dan.paragraph_format.space_after = Pt(0.0)
+        _them_run(p_dan, noi_dung_cha, co_chu=12, dam=False, nghieng=False)
 
 
 def _ep_int_an_toan(gia_tri: Any) -> int | None:

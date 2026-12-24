@@ -2,7 +2,7 @@
   'use strict';
 
   const {
-    $, esc, state, api, toast, setBusy, onCatalogChange,
+    $, esc, formatQuestionTypeLabel, state, api, toast, setBusy, onCatalogChange,
     toggleSymbolPopover, closeSymbolPopover,
   } = window.SQB;
   let lastCourse = '';
@@ -49,7 +49,8 @@
 
     $('s-results').innerHTML = items.map((c, idx) => {
       const b = LABEL[c.muc_lien_quan] || LABEL.IT_LIEN_QUAN;
-      const tags = [c.ma_hien_thi, c.ma_mon_hoc, c.ten_chuong, c.ten_muc_do, c.clo, c.loai_cau].filter(Boolean);
+      const typeLabel = formatQuestionTypeLabel(c.loai_nhom || c.loai_cau, c.kieu_hien_thi);
+      const tags = [c.ma_hien_thi, c.ma_mon_hoc, c.ten_chuong, c.ten_muc_do, c.clo, typeLabel].filter(Boolean);
       const parentText = String(c.noi_dung_cha || '').trim();
       const parentHtml = parentText
         ? `<div class="sts-parent-ctx"><b>${esc(formatParentContextTitle(c))}</b>\n${esc(parentText)}</div>`

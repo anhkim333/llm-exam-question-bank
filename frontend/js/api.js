@@ -11,6 +11,16 @@
       { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]
     ));
 
+  function formatQuestionTypeLabel(loaiCau, kieuHienThi = '') {
+    const loai = String(loaiCau || '').trim().toUpperCase();
+    const kieu = String(kieuHienThi || '').trim().toLowerCase();
+    if (loai === 'MCQ') return 'Trắc nghiệm';
+    if (loai === 'ESSAY') return 'Tự luận';
+    if (loai === 'GROUP_MCQ') return 'Trắc nghiệm chùm';
+    if (loai === 'GROUP_ESSAY') return kieu === 'chum' ? 'Tự luận chùm' : 'Tự luận nhiều ý';
+    return loai || 'Tự luận';
+  }
+
   function setApiStatus(connected) {
     const st = $('api-status');
     if (!st) return;
@@ -311,6 +321,7 @@
   window.SQB = {
     $,
     esc,
+    formatQuestionTypeLabel,
     formatVnDateTime,
     state,
     api,

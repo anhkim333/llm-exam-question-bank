@@ -2,7 +2,7 @@
   'use strict';
 
   const {
-    $, esc, state, api, toast, setBusy, refreshCatalog, onCatalogChange,
+    $, esc, formatQuestionTypeLabel, state, api, toast, setBusy, refreshCatalog, onCatalogChange,
     toggleSymbolPopover, closeSymbolPopover,
   } = window.SQB;
 
@@ -139,9 +139,13 @@
   }
 
   function resolveKindLabel(cau) {
-    const loai = String(cau?.loai_cau || 'ESSAY').trim().toUpperCase();
-    const kieu = String(cau?.kieu_hien_thi || '').trim().toLowerCase();
-    return loai === 'GROUP_ESSAY' ? (kieu === 'chum' ? 'GROUP_ESSAY (chùm)' : 'GROUP_ESSAY (nhiều ý)') : loai;
+    return formatQuestionTypeLabel(cau?.loai_cau || 'ESSAY', cau?.kieu_hien_thi || '');
+  }
+
+  function isChumGroup(loaiCau, kieuHienThi) {
+    const loai = String(loaiCau || '').trim().toUpperCase();
+    const kieu = String(kieuHienThi || '').trim().toLowerCase();
+    return loai === 'GROUP_MCQ' || (loai === 'GROUP_ESSAY' && kieu === 'chum');
   }
 
   function groupImportBlocks(rawList) {
@@ -155,22 +159,26 @@
       const loai = String(cau.loai_cau || '').trim().toUpperCase();
       if (!maNhom) {
         const st = getStsStatus(item);
-        blocks.push({ blockId: nextId++, isGroup: false, maNhom: '', groupKindLabel: resolveKindLabel(cau), parentItem: null, childItems: [item], status: st, selected: st === 'MOI' });
+        blocks.push({ blockId: nextId++, isGroup: false, isChum: false, maNhom: '', groupKindLabel: resolveKindLabel(cau), parentItem: null, childItems: [item], status: st, selected: st === 'MOI' });
         continue;
       }
       const key = maNhom.toUpperCase();
       let b = byGroup.get(key);
       if (!b) {
-        b = { blockId: nextId++, isGroup: true, maNhom, groupKindLabel: '', parentItem: null, childItems: [], status: null, selected: false };
+        b = { blockId: nextId++, isGroup: true, isChum: false, maNhom, groupKindLabel: '', parentItem: null, childItems: [], status: null, selected: false };
         byGroup.set(key, b);
         blocks.push(b);
       }
       if (loai === 'GROUP_MCQ' || loai === 'GROUP_ESSAY') {
         b.parentItem = item;
         b.groupKindLabel = resolveKindLabel(cau);
+        b.isChum = isChumGroup(loai, cau.kieu_hien_thi);
       } else {
         b.childItems.push(item);
-        if (!b.groupKindLabel && cau.loai_nhom) b.groupKindLabel = resolveKindLabel({ loai_cau: cau.loai_nhom, kieu_hien_thi: cau.kieu_hien_thi });
+        if (!b.groupKindLabel && cau.loai_nhom) {
+          b.groupKindLabel = resolveKindLabel({ loai_cau: cau.loai_nhom, kieu_hien_thi: cau.kieu_hien_thi });
+          b.isChum = isChumGroup(cau.loai_nhom, cau.kieu_hien_thi);
+        }
       }
     }
 
@@ -458,9 +466,9 @@
     const pBadge = b.status
       ? `<span class="badge ${STATUS_META[b.status].cls}">${isBlockAllNew(b) ? 'Mới cả khối' : STATUS_META[b.status].short}</span>`
       : renderBadge(null);
-    const isChum = b.groupKindLabel === 'GROUP_MCQ' || b.groupKindLabel === 'GROUP_ESSAY (chùm)';
+    const isChum = Boolean(b.isChum);
     const parentRow = `<tr class="row-group-parent" data-block-id="${b.blockId}" data-role="parent"><td><input type="checkbox" data-block-check="${b.blockId}" ${b.selected ? 'checked' : ''} /></td><td>${esc(b.parentItem?.thu_tu ?? b.maNhom)}</td><td class="cell-text">[${esc(b.maNhom)}] ${esc(pText)}</td><td><span class="badge badge-neutral">${esc(b.groupKindLabel)}</span></td><td>${pBadge}</td></tr>`;
-    const childRows = b.childItems.map((it, idx) => `<tr class="row-group-child" data-block-id="${b.blockId}" data-child-idx="${idx}"><td></td><td class="muted">${esc(it.thu_tu)}</td><td class="cell-child-content cell-text"><span class="child-indent-tag">&#8627; ${esc(isChum ? `Câu ${idx + 1}:` : `${letterTag(idx)})`)}</span>${esc(it.cau_hoi.noi_dung)}</td><td class="muted">${esc(it.cau_hoi.loai_cau)}</td><td>${renderBadge(getStsStatus(it), it.kiem_tra_sts?.diem_cao_nhat)}</td></tr>`).join('');
+    const childRows = b.childItems.map((it, idx) => `<tr class="row-group-child" data-block-id="${b.blockId}" data-child-idx="${idx}"><td></td><td class="muted">${esc(it.thu_tu)}</td><td class="cell-child-content cell-text"><span class="child-indent-tag">&#8627; ${esc(isChum ? `Câu ${idx + 1}:` : `${letterTag(idx)})`)}</span>${esc(it.cau_hoi.noi_dung)}</td><td class="muted">${esc(resolveKindLabel(it.cau_hoi))}</td><td>${renderBadge(getStsStatus(it), it.kiem_tra_sts?.diem_cao_nhat)}</td></tr>`).join('');
     return parentRow + childRows;
   }
 

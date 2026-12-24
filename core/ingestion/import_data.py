@@ -24,11 +24,15 @@ from core.clean import (
     tao_ma_bam_nhom,
 )
 from core.db import (
+    chapter_belongs_to_subject,
     find_by_hash,
+    find_by_hash_excluding_ids,
     find_or_create_chapter,
+    get_question_unit_for_edit,
     insert_question,
     insert_question_group,
     subject_exists,
+    update_question_unit,
 )
 from core.embed import MODEL_NAME, embed_many, embed_one
 
@@ -543,3 +547,232 @@ def luu_nhieu_cau(
                 thong_ke["loi"].append(f"{nhan_c}: {err}")
 
     return thong_ke
+
+
+def _chuan_hoa_cap_nhat_cau_la(
+    du_lieu: dict[str, Any],
+    *,
+    loai_cau_goc: str,
+    dap_an_cu: dict[str, Any],
+    noi_dung_cha_sach: str = "",
+) -> dict[str, Any]:
+    """Chuẩn hóa dữ liệu cập nhật cho 1 câu đơn hoặc 1 ý con, bảo toàn loại câu và khóa phụ JSONB."""
+    noi_dung_tho = str(du_lieu.get("noi_dung") or "").strip()
+    if not noi_dung_tho:
+        raise ValueError("Nội dung câu hỏi không được để trống.")
+
+    ma_muc_do = chuan_hoa_bloom(du_lieu.get("bloom"))
+    trong_so = chuan_hoa_trong_so(du_lieu.get("trong_so"))
+    clo = chuan_hoa_clo(du_lieu.get("clo"))
+
+    dap_an_moi = dict(dap_an_cu) if isinstance(dap_an_cu, dict) else {}
+    dap_an_moi["loai_cau"] = loai_cau_goc
+    dap_an_moi["clo"] = clo
+
+    noi_dung_da_mcq = ""
+    if loai_cau_goc == "MCQ":
+        lua_chon_tho = du_lieu.get("lua_chon")
+        lua_chon_map = lua_chon_tho if isinstance(lua_chon_tho, dict) else {}
+        lua_chon = {k: o_thanh_chuoi(lua_chon_map.get(k)) for k in CAC_LUA_CHON}
+        thieu = [k for k, v in lua_chon.items() if not v]
+        if thieu:
+            raise ValueError(f"Câu trắc nghiệm thiếu phương án: {', '.join(thieu)}.")
+        dap_an_dung = chuan_hoa_dap_an_mcq(du_lieu.get("dap_an"), lua_chon)
+        dap_an_moi["lua_chon"] = lua_chon
+        dap_an_moi["dap_an_dung"] = dap_an_dung
+        noi_dung_da_mcq = lua_chon[dap_an_dung]
+    else:
+        dap_an_moi.pop("lua_chon", None)
+        dap_an_moi["dap_an_dung"] = o_thanh_chuoi(du_lieu.get("dap_an"))
+
+    if trong_so is not None:
+        dap_an_moi["trong_so"] = trong_so
+    else:
+        dap_an_moi.pop("trong_so", None)
+
+    da_sach = clean_question(noi_dung_tho, noi_dung_da_mcq)
+    if noi_dung_cha_sach:
+        van_ban_embed = ghep_ngu_canh_cau_con(noi_dung_cha_sach, da_sach["clean_text"])
+        ma_bam = tao_ma_bam(van_ban_embed, noi_dung_da_mcq)
+    else:
+        van_ban_embed = gop_mot_dong(da_sach["clean_text"])
+        ma_bam = da_sach["content_hash"]
+
+    return {
+        "ma_muc_do": ma_muc_do,
+        "noi_dung": da_sach["clean_text"],
+        "van_ban_embed": van_ban_embed,
+        "ma_bam": ma_bam,
+        "dap_an": dap_an_moi,
+    }
+
+
+def cap_nhat_cau_hoi(ma_cau_hoi: int, du_lieu: dict[str, Any]) -> dict[str, Any]:
+    """Cập nhật an toàn câu đơn hoặc khối nhóm Cha–Con (giữ loại câu & số ý con, tự re-hash & re-embed)."""
+    don_vi = get_question_unit_for_edit(ma_cau_hoi)
+    if don_vi is None:
+        raise LookupError("Không tìm thấy câu hỏi hoặc câu hỏi đã bị xóa.")
+    if don_vi.get("ma_cau_cha") is not None:
+        raise ValueError(
+            f"Không thể sửa lẻ ý con (#{ma_cau_hoi}). "
+            f"Vui lòng sửa ở đơn vị câu hỏi nhóm gốc (#{don_vi['ma_cau_cha']})."
+        )
+
+    ma_mon = str(don_vi.get("ma_mon_hoc") or "").strip().upper()
+    ma_chuong = int(du_lieu.get("ma_chuong") or 0)
+    if not chapter_belongs_to_subject(ma_chuong, ma_mon):
+        raise ValueError(
+            f"Chương #{ma_chuong} không tồn tại hoặc không thuộc học phần '{ma_mon}'."
+        )
+
+    if not don_vi["la_nhom"]:
+        cac_y_con_vao = du_lieu.get("cac_y_con")
+        if cac_y_con_vao:
+            raise ValueError("Câu hỏi đơn không được truyền danh sách ý con (cac_y_con).")
+
+        loai_goc = str(don_vi.get("loai_cau") or "ESSAY").upper()
+        chuan = _chuan_hoa_cap_nhat_cau_la(
+            du_lieu,
+            loai_cau_goc=loai_goc,
+            dap_an_cu=don_vi.get("dap_an") or {},
+        )
+        trung = find_by_hash_excluding_ids(chuan["ma_bam"], ma_mon, [int(ma_cau_hoi)])
+        if trung is not None:
+            raise ValueError(
+                f"Nội dung câu hỏi bị trùng với câu đã có trong học phần (#{trung['ma_cau_hoi']})."
+            )
+
+        can_embed = (chuan["noi_dung"] != str(don_vi.get("noi_dung") or "")) or (
+            not bool(don_vi.get("co_vector", True))
+        )
+        vec = embed_one(chuan["van_ban_embed"]) if can_embed else None
+        don_vi_moi = update_question_unit(
+            int(ma_cau_hoi),
+            {
+                "ma_chuong": ma_chuong,
+                "ma_muc_do": chuan["ma_muc_do"],
+                "noi_dung": chuan["noi_dung"],
+                "dap_an": chuan["dap_an"],
+                "ma_bam": chuan["ma_bam"],
+                "vector": vec,
+                "ten_model": MODEL_NAME if vec is not None else None,
+            },
+        )
+        return {
+            "trang_thai": "DA_CAP_NHAT",
+            "ma_cau_hoi": int(ma_cau_hoi),
+            "la_nhom": False,
+            "da_tinh_lai_vector": can_embed,
+            "don_vi": don_vi_moi,
+        }
+
+    # --- Nhánh khối nhóm Cha–Con (GROUP_MCQ / GROUP_ESSAY) ---
+    cac_y_con_cu: list[dict[str, Any]] = list(don_vi.get("cac_y_con") or [])
+    cac_y_con_vao = du_lieu.get("cac_y_con")
+    if not isinstance(cac_y_con_vao, list) or not cac_y_con_vao:
+        raise ValueError("Khối câu hỏi nhóm bắt buộc phải truyền danh sách cac_y_con.")
+
+    map_con_cu = {int(c["ma_cau_hoi"]): c for c in cac_y_con_cu}
+    ids_vao = [int(c["ma_cau_hoi"]) for c in cac_y_con_vao]
+    if len(ids_vao) != len(set(ids_vao)) or set(ids_vao) != set(map_con_cu):
+        raise ValueError(
+            "Danh sách ý con phải khớp chính xác các ý con hiện có của nhóm "
+            "(không hỗ trợ thêm hoặc bớt ý con khi sửa)."
+        )
+
+    noi_dung_cha_tho = str(du_lieu.get("noi_dung") or "").strip()
+    if not noi_dung_cha_tho:
+        raise ValueError("Nội dung Đề dẫn Cha không được để trống.")
+    cha_sach = clean_question(noi_dung_cha_tho)["clean_text"]
+
+    loai_nhom = str(don_vi.get("loai_cau") or "GROUP_ESSAY").upper()
+    kieu_hien_thi = str(don_vi.get("kieu_hien_thi") or "").lower()
+    ma_bam_cha = tao_ma_bam_nhom(cha_sach, loai_nhom, kieu_hien_thi)
+    trung_cha = find_by_hash_excluding_ids(ma_bam_cha, ma_mon, [int(ma_cau_hoi)])
+    if trung_cha is not None:
+        raise ValueError(
+            f"Đề dẫn Cha bị trùng với một nhóm câu hỏi đã tồn tại (#{trung_cha['ma_cau_hoi']})."
+        )
+
+    loai_con_goc = "MCQ" if loai_nhom == "GROUP_MCQ" else "ESSAY"
+    map_con_vao = {int(c["ma_cau_hoi"]): c for c in cac_y_con_vao}
+    tat_ca_id_nhom = [int(ma_cau_hoi), *map_con_cu.keys()]
+
+    ds_con_chuan: list[dict[str, Any]] = []
+    da_thay_hash_con: set[str] = set()
+    co_y_con_doi_noi_dung = False
+
+    for idx, con_cu in enumerate(cac_y_con_cu, start=1):
+        cid = int(con_cu["ma_cau_hoi"])
+        con_vao = map_con_vao[cid]
+        try:
+            chuan_c = _chuan_hoa_cap_nhat_cau_la(
+                con_vao,
+                loai_cau_goc=loai_con_goc,
+                dap_an_cu=con_cu.get("dap_an") or {},
+                noi_dung_cha_sach=cha_sach,
+            )
+        except ValueError as err:
+            raise ValueError(f"Ý con #{idx}: {err}") from err
+
+        if chuan_c["ma_bam"] in da_thay_hash_con:
+            raise ValueError(f"Ý con #{idx} bị trùng lặp nội dung với ý con khác trong cùng nhóm.")
+        da_thay_hash_con.add(chuan_c["ma_bam"])
+
+        trung_con = find_by_hash_excluding_ids(chuan_c["ma_bam"], ma_mon, tat_ca_id_nhom)
+        if trung_con is not None:
+            raise ValueError(
+                f"Ý con #{idx} bị trùng với câu hỏi đã tồn tại trong học phần (#{trung_con['ma_cau_hoi']})."
+            )
+
+        if (chuan_c["noi_dung"] != str(con_cu.get("noi_dung") or "")) or (
+            not bool(con_cu.get("co_vector", True))
+        ):
+            co_y_con_doi_noi_dung = True
+
+        ds_con_chuan.append(
+            {
+                "ma_cau_hoi": cid,
+                "ma_chuong": ma_chuong,
+                "ma_muc_do": chuan_c["ma_muc_do"],
+                "noi_dung": chuan_c["noi_dung"],
+                "van_ban_embed": chuan_c["van_ban_embed"],
+                "ma_bam": chuan_c["ma_bam"],
+                "dap_an": chuan_c["dap_an"],
+                "vector": None,
+                "ten_model": None,
+            }
+        )
+
+    can_reembed_nhom = (cha_sach != str(don_vi.get("noi_dung") or "")) or co_y_con_doi_noi_dung
+    if can_reembed_nhom:
+        vectors = embed_many([c["van_ban_embed"] for c in ds_con_chuan])
+        for con_item, vec in zip(ds_con_chuan, vectors):
+            con_item["vector"] = vec
+            con_item["ten_model"] = MODEL_NAME
+
+    dap_an_cha = dict(don_vi.get("dap_an") or {})
+    dap_an_cha["loai_cau"] = loai_nhom
+    if loai_nhom == "GROUP_ESSAY" and kieu_hien_thi == "chum":
+        dap_an_cha["kieu_hien_thi"] = "chum"
+
+    don_vi_moi = update_question_unit(
+        int(ma_cau_hoi),
+        {
+            "ma_chuong": ma_chuong,
+            "ma_muc_do": ds_con_chuan[0]["ma_muc_do"],
+            "noi_dung": cha_sach,
+            "dap_an": dap_an_cha,
+            "ma_bam": ma_bam_cha,
+            "vector": None,
+            "ten_model": None,
+        },
+        ds_con_chuan,
+    )
+    return {
+        "trang_thai": "DA_CAP_NHAT",
+        "ma_cau_hoi": int(ma_cau_hoi),
+        "la_nhom": True,
+        "da_tinh_lai_vector": can_reembed_nhom,
+        "don_vi": don_vi_moi,
+    }

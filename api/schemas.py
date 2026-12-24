@@ -146,6 +146,43 @@ class LuuDanhSachRequest(BaseModel):
         return sach
 
 
+class CapNhatYConPayload(BaseModel):
+    ma_cau_hoi: int = Field(..., ge=1)
+    noi_dung: str = Field(..., min_length=1, max_length=5000)
+    bloom: int = Field(..., ge=1, le=4)
+    clo: str = Field(default="")
+    trong_so: float | None = Field(default=None, gt=0.0)
+    lua_chon: dict[str, str] = Field(default_factory=dict)
+    dap_an: str = Field(default="")
+
+    @field_validator("noi_dung")
+    @classmethod
+    def khong_rong_y_con_cap_nhat(cls, v: str) -> str:
+        sach = v.strip()
+        if not sach:
+            raise ValueError("Nội dung ý con không được để trống.")
+        return sach
+
+
+class CapNhatCauHoiRequest(BaseModel):
+    noi_dung: str = Field(..., min_length=1, max_length=5000)
+    ma_chuong: int = Field(..., ge=1)
+    bloom: int | None = Field(default=None, ge=1, le=4)
+    clo: str = Field(default="")
+    trong_so: float | None = Field(default=None, gt=0.0)
+    lua_chon: dict[str, str] = Field(default_factory=dict)
+    dap_an: str = Field(default="")
+    cac_y_con: list[CapNhatYConPayload] | None = Field(default=None)
+
+    @field_validator("noi_dung")
+    @classmethod
+    def khong_rong_noi_dung_cap_nhat(cls, v: str) -> str:
+        sach = v.strip()
+        if not sach:
+            raise ValueError("Nội dung câu hỏi không được để trống.")
+        return sach
+
+
 class TimKiemRequest(BaseModel):
     noi_dung: str = Field(
         ...,

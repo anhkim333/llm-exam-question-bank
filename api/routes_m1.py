@@ -2,9 +2,10 @@ from __future__ import annotations
 
 from typing import Annotated, Any
 
-from fastapi import APIRouter, File, Form, HTTPException, Query, UploadFile
+from fastapi import APIRouter, File, Form, HTTPException, Path, Query, UploadFile
 
 from api.schemas import (
+    CapNhatCauHoiRequest,
     CauHoiPayload,
     KiemTraTrungRequest,
     LuuDanhSachRequest,
@@ -132,6 +133,7 @@ def _dinh_dang_don_vi_kho(item: dict[str, Any], ma_mon: str) -> dict[str, Any]:
         "lua_chon": lua_chon,
         "dap_an_dung": str(dap_an.get("dap_an_dung") or ""),
         "ngay_tao": str(item.get("ngay_tao") or ""),
+        "so_de_dang_dung": int(item.get("so_de_dang_dung") or 0),
         "cac_y_con": [
             _dinh_dang_y_con_kho(c, mon) for c in (item.get("cac_y_con") or [])
         ],
@@ -184,6 +186,45 @@ def them_mot_cau_hoi(payload: CauHoiPayload):
         return import_data.luu_mot_cau(payload.model_dump(), payload.ma_mon_hoc)
     except ValueError as err:
         raise HTTPException(status_code=400, detail=str(err)) from err
+
+
+@router.put("/cau-hoi/{ma_cau_hoi}")
+def cap_nhat_cau_hoi(
+    payload: CapNhatCauHoiRequest,
+    ma_cau_hoi: Annotated[int, Path(ge=1)],
+):
+    """Cập nhật an toàn nội dung/metadata câu đơn hoặc khối nhóm và tự động re-hash / re-embed."""
+    try:
+        kq = import_data.cap_nhat_cau_hoi(ma_cau_hoi, payload.model_dump())
+    except LookupError as err:
+        raise HTTPException(status_code=404, detail=str(err)) from err
+    except ValueError as err:
+        raise HTTPException(status_code=400, detail=str(err)) from err
+
+    don_vi = kq["don_vi"]
+    ma_mon = str(don_vi.get("ma_mon_hoc") or "")
+    return {
+        "trang_thai": kq["trang_thai"],
+        "ma_cau_hoi": kq["ma_cau_hoi"],
+        "la_nhom": kq["la_nhom"],
+        "da_tinh_lai_vector": kq["da_tinh_lai_vector"],
+        "don_vi": _dinh_dang_don_vi_kho(don_vi, ma_mon),
+    }
+
+
+@router.delete("/cau-hoi/{ma_cau_hoi}")
+def xoa_mem_cau_hoi(ma_cau_hoi: Annotated[int, Path(ge=1)]):
+    """Xóa mềm câu đơn hoặc toàn bộ khối nhóm Cha–Con (giữ nguyên đề thi đã lưu)."""
+    try:
+        kq = db.soft_delete_question(ma_cau_hoi)
+    except ValueError as err:
+        raise HTTPException(status_code=400, detail=str(err)) from err
+    if kq is None:
+        raise HTTPException(
+            status_code=404,
+            detail="Không tìm thấy câu hỏi hoặc câu hỏi đã bị xóa.",
+        )
+    return kq
 
 
 @router.post("/cau-hoi/import/xem-truoc")

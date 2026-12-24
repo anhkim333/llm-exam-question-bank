@@ -17,14 +17,14 @@
 
 ```mermaid
 flowchart LR
-    FE["frontend/<br/>HTML · CSS · JS"] -->|HTTP / JSON| API["api/<br/>FastAPI (17 API)"]
+    FE["frontend/<br/>HTML · CSS · JS"] -->|HTTP / JSON| API["api/<br/>FastAPI (19 API)"]
     API --> CORE["core/<br/>Nghiệp vụ & AI"]
     CORE -->|SQL| DB[("PostgreSQL<br/>+ pgvector")]
 ```
 
 | Tầng | Thư mục | Trách nhiệm |
 | --- | --- | --- |
-| Giao diện | [`frontend/`](../frontend/) | Giao diện tối giản, cỡ chữ 15px, tách gọn 6 module JS (`js/api.js`, `js/m1.js`, `js/m2.js`, `js/m3.js`, `js/archive_questions.js`, `js/archive_exams.js`) phục vụ 3 module AI và tab **Kho lưu trữ** (`Kho câu hỏi` chỉ-đọc + `Kho đề thi` hỗ trợ xuất file & `Dùng lại ma trận`); gọi API tại `http://127.0.0.1:8000` |
+| Giao diện | [`frontend/`](../frontend/) | Giao diện tối giản, cỡ chữ 15px, tách gọn 6 module JS (`js/api.js`, `js/m1.js`, `js/m2.js`, `js/m3.js`, `js/archive_questions.js`, `js/archive_exams.js`) phục vụ 3 module AI và tab **Kho lưu trữ** (`Kho câu hỏi` hỗ trợ Sửa có re-embed & Xóa mềm an toàn + `Kho đề thi` hỗ trợ xuất file & `Dùng lại ma trận`); gọi API tại `http://127.0.0.1:8000` |
 | Xử lý | [`api/`](../api/), [`core/`](../core/) | `api/` kiểm tra hợp đồng dữ liệu (Pydantic) và trả HTTP/file; `core/` chứa toàn bộ thuật toán nghiệp vụ |
 | Dữ liệu | [`database/`](../database/) | Lược đồ 7 bảng, 5 chỉ mục, 4 mức Bloom và 2 học phần cơ sở (`DSA`, `CSDL`) khởi tạo |
 
@@ -264,7 +264,7 @@ flowchart LR
 
 ## 5. REST API
 
-Tổng cộng **17 endpoints** (chi tiết schema xem tại Swagger `/docs` hoặc [`api/schemas.py`](../api/schemas.py)):
+Tổng cộng **19 endpoints** (chi tiết schema xem tại Swagger `/docs` hoặc [`api/schemas.py`](../api/schemas.py)):
 
 | # | Phương thức | Đường dẫn | Chức năng | Tham số chính | Mã thành công |
 | --- | --- | --- | --- | --- | --- |
@@ -272,21 +272,23 @@ Tổng cộng **17 endpoints** (chi tiết schema xem tại Swagger `/docs` ho�
 | 2 | GET | `/api/tong-quan` | Tổng số câu hỏi, số học phần | | 200 |
 | 3 | GET | `/api/danh-muc` | Danh sách học phần, chương, Bloom | `ma_mon_hoc` | 200 |
 | 4 | POST | `/api/mon-hoc` | Thêm học phần mới | `ma_mon_hoc`, `ten_mon_hoc`, `mo_ta` | 201 |
-| 5 | GET | `/api/cau-hoi` | Duyệt kho câu hỏi chỉ-đọc theo trang đơn vị gốc | `ma_mon_hoc`, `chuong`, `bloom`, `loai_cau`, `tu_khoa`, `trang`, `kich_thuoc_trang` | 200 |
+| 5 | GET | `/api/cau-hoi` | Duyệt kho câu hỏi theo trang đơn vị gốc (kèm `so_de_dang_dung`) | `ma_mon_hoc`, `chuong`, `bloom`, `loai_cau`, `tu_khoa`, `trang`, `kich_thuoc_trang` | 200 |
 | 6 | POST | `/api/cau-hoi/kiem-tra-trung` | Kiểm tra trùng lặp STS | `noi_dung`, `ma_mon_hoc`, `noi_dung_cha`, `ma_cau_cha_bo_qua`, `top_k` (=10), `ghi_log` (=true), `dap_an_dung_noi_dung` | 200 |
 | 7 | POST | `/api/cau-hoi` | Lưu một câu hỏi (đơn hoặc nhóm Cha–Con trong 1 transaction) | `ma_mon_hoc`, `noi_dung`, `chuong`, `bloom`, `loai_cau`, `kieu_hien_thi`, `lua_chon`, `dap_an`, `cac_y_con` | 201 *(kèm `TRUNG_HASH` nếu đã tồn tại)* |
-| 8 | POST | `/api/cau-hoi/import/xem-truoc` | Đọc file & quét trùng STS | multipart: `file`, `ma_mon_hoc`, `kiem_tra_sts` | 200 |
-| 9 | POST | `/api/cau-hoi/import/luu` | Lưu danh sách câu đã duyệt | `ma_mon_hoc`, `danh_sach`, `chuong_mac_dinh`, `bloom_mac_dinh`, `clo_mac_dinh` | 200 |
-| 10 | POST | `/api/tim-kiem` | Tìm kiếm liên quan STR | `noi_dung`, `ma_mon_hoc`, `top_k`, `ma_chuong`, `bloom`, `clo`, `loai_cau` | 200 |
-| 11 | POST | `/api/de-thi/sinh-thu` | Sinh đề xem trước (không lưu) | ma trận đề ở mục 2.3 | 200 |
-| 12 | POST | `/api/de-thi` | Chốt lưu đề thi | `tieu_de`, `ma_mon_hoc`, `chi_tiet` | 201 |
-| 13 | GET | `/api/de-thi` | Danh sách đề đã lưu | `ma_mon_hoc`, `limit` | 200 |
-| 14 | GET | `/api/de-thi/{ma_de_thi}` | Xem chi tiết đề đã lưu | | 200 |
-| 15 | DELETE | `/api/de-thi/{ma_de_thi}` | Xóa đề đã lưu | | 200 |
-| 16 | GET | `/api/de-thi/{ma_de_thi}/xuat` | Xuất `.docx` / `.zip` từ đề đã lưu | `loai` (`de`/`dap_an`/`zip`), `so_ma_de`, `ma_de`, `ten_truong`, `ten_khoa` | 200 |
-| 17 | POST | `/api/de-thi/xuat-truoc` | Xuất `.docx` / `.zip` từ đề xem trước | `loai`, `cac_cau` hoặc `cac_ma_de` | 200 |
+| 8 | PUT | `/api/cau-hoi/{ma_cau_hoi}` | Sửa an toàn câu đơn / khối nhóm (giữ loại câu & số ý con, tự re-hash & re-embed) | `noi_dung`, `ma_chuong`, `bloom`, `clo`, `trong_so`, `lua_chon`, `dap_an`, `cac_y_con` | 200 |
+| 9 | DELETE | `/api/cau-hoi/{ma_cau_hoi}` | Xóa mềm câu đơn hoặc cả khối nhóm Cha–Con (giữ nguyên đề đã lưu) | | 200 |
+| 10 | POST | `/api/cau-hoi/import/xem-truoc` | Đọc file & quét trùng STS | multipart: `file`, `ma_mon_hoc`, `kiem_tra_sts` | 200 |
+| 11 | POST | `/api/cau-hoi/import/luu` | Lưu danh sách câu đã duyệt | `ma_mon_hoc`, `danh_sach`, `chuong_mac_dinh`, `bloom_mac_dinh`, `clo_mac_dinh` | 200 |
+| 12 | POST | `/api/tim-kiem` | Tìm kiếm liên quan STR | `noi_dung`, `ma_mon_hoc`, `top_k`, `ma_chuong`, `bloom`, `clo`, `loai_cau` | 200 |
+| 13 | POST | `/api/de-thi/sinh-thu` | Sinh đề xem trước (không lưu) | ma trận đề ở mục 2.3 | 200 |
+| 14 | POST | `/api/de-thi` | Chốt lưu đề thi | `tieu_de`, `ma_mon_hoc`, `chi_tiet` | 201 |
+| 15 | GET | `/api/de-thi` | Danh sách đề đã lưu | `ma_mon_hoc`, `limit` | 200 |
+| 16 | GET | `/api/de-thi/{ma_de_thi}` | Xem chi tiết đề đã lưu | | 200 |
+| 17 | DELETE | `/api/de-thi/{ma_de_thi}` | Xóa đề đã lưu | | 200 |
+| 18 | GET | `/api/de-thi/{ma_de_thi}/xuat` | Xuất `.docx` / `.zip` từ đề đã lưu | `loai` (`de`/`dap_an`/`zip`), `so_ma_de`, `ma_de`, `ten_truong`, `ten_khoa` | 200 |
+| 19 | POST | `/api/de-thi/xuat-truoc` | Xuất `.docx` / `.zip` từ đề xem trước | `loai`, `cac_cau` hoặc `cac_ma_de` | 200 |
 
-Phân bố file: endpoint 1 ở [`main.py`](../api/main.py), 2–9 ở [`routes_m1.py`](../api/routes_m1.py), 10 ở [`routes_m2.py`](../api/routes_m2.py), 11–17 ở [`routes_m3.py`](../api/routes_m3.py).
+Phân bố file: endpoint 1 ở [`main.py`](../api/main.py), 2–11 ở [`routes_m1.py`](../api/routes_m1.py), 12 ở [`routes_m2.py`](../api/routes_m2.py), 13–19 ở [`routes_m3.py`](../api/routes_m3.py).
 
 Mã lỗi HTTP thường gặp: `400` (trùng mã học phần hoặc sai quy tắc nghiệp vụ), `404` (không tìm thấy đề), `409` (trùng mã đề), `413` (file > 15 MB), `422` (sai kiểu dữ liệu hoặc > 1.000 câu/lần), `503` (mất kết nối PostgreSQL).
 
@@ -301,7 +303,7 @@ Các hàm điều phối nhận phụ thuộc qua tham số `phu_thuoc` (Depende
 | [`test_m2_str.py`](../tests/test_m2_str.py) | Công thức trọng số động, xếp hạng, tham số sai, kiểm tra không trùng route API |
 | [`test_m3_generation.py`](../tests/test_m3_generation.py) | Kiểm tra ma trận, pre-check, gom khối `ExamUnit`, chọn câu tránh xung đột cấp khối, chia điểm trọng số tròn 10.00, đảo mã đề, xuất `.docx`/`.zip` và API |
 
-Tổng số ca kiểm thử `pytest` offline thực thi hiện tại là **114 passed**. File [`.pre-commit-config.yaml`](../.pre-commit-config.yaml) cấu hình chạy tự động 3 bước: `ruff --fix`, `mypy` và `pytest`.
+Tổng số ca kiểm thử `pytest` offline thực thi hiện tại là **120 passed**. File [`.pre-commit-config.yaml`](../.pre-commit-config.yaml) cấu hình chạy tự động 3 bước: `ruff --fix`, `mypy` và `pytest`.
 
 ## 7. Giới hạn hiện tại
 

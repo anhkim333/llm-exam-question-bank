@@ -191,7 +191,7 @@
                     <th style="width:36px">Chọn</th>
                     <th style="width:48px">#</th>
                     <th>Nội dung câu hỏi (bấm vào dòng để xem đối chiếu)</th>
-                    <th style="width:76px">Loại</th>
+                    <th style="width:132px">Loại</th>
                     <th style="width:128px">Trạng thái</th>
                   </tr>
                 </thead>
@@ -234,8 +234,8 @@
             <span>Loại câu hỏi</span>
             <select id="s-type" class="ctrl">
               <option value="">Tất cả loại</option>
-              <option value="MCQ">Trắc nghiệm (MCQ)</option>
-              <option value="ESSAY">Tự luận (ESSAY)</option>
+              <option value="MCQ">Trắc nghiệm</option>
+              <option value="ESSAY">Tự luận</option>
             </select>
           </label>
           <label class="field">
@@ -376,7 +376,7 @@
         </div>
       </div>
 
-      <!-- Sub-tab: Kho câu hỏi (chỉ-đọc, 1 cột rộng) -->
+      <!-- Sub-tab: Kho câu hỏi (1 cột rộng, hỗ trợ Sửa / Xóa mềm) -->
       <div id="m1-bank" class="card stack">
         <form id="bank-filter-form" class="stack-sm">
           <div class="bank-filter-grid">
@@ -453,6 +453,21 @@
       </div>
     </section>
   </main>
+
+  <div id="bank-edit-modal" class="modal-backdrop is-hidden" role="dialog" aria-modal="true" aria-labelledby="bank-edit-title">
+    <div class="modal-panel card">
+      <div class="card-head modal-head">
+        <h2 id="bank-edit-title">Chỉnh sửa câu hỏi</h2>
+        <button id="btn-bank-edit-close" class="btn btn-quiet btn-sm" type="button" aria-label="Đóng">Đóng</button>
+      </div>
+      <div id="bank-edit-warn" class="alert alert-warn is-hidden"></div>
+      <form id="bank-edit-form" class="stack modal-body"></form>
+      <div class="actions actions-end modal-foot">
+        <button id="btn-bank-edit-cancel" class="btn btn-quiet" type="button">Hủy</button>
+        <button id="btn-bank-edit-save" class="btn btn-primary" type="submit" form="bank-edit-form">Lưu thay đổi</button>
+      </div>
+    </div>
+  </div>
 
   <datalist id="chapter-list"></datalist>
   <div id="toast-box" class="toast-box" aria-live="polite"></div>

@@ -98,8 +98,11 @@ def _in_buoc(so_buoc: int, thong_diep: str) -> None:
 
 def _trich_toan_van_docx(raw_bytes: bytes) -> tuple[Document, str]:
     doc = Document(io.BytesIO(raw_bytes))
-    text = "\n".join(p.text for p in doc.paragraphs)
-    return doc, text
+    cac_dong = [p.text for p in doc.paragraphs]
+    for bang in doc.tables:
+        if len(bang.rows) == 1 and len(bang.columns) == 1:
+            cac_dong.extend(p.text for p in bang.rows[0].cells[0].paragraphs)
+    return doc, "\n".join(cac_dong)
 
 
 def _chay_kich_ban() -> None:
@@ -464,7 +467,11 @@ def _chay_kich_ban() -> None:
             # --- Bước 7: Xuất de, dap_an, zip & kiểm chứng bằng python-docx ---
             res_de = client.get(f"/api/de-thi/{MA_DE_TAM}/xuat", params={"loai": "de"})
             assert res_de.status_code == 200, res_de.text
-            _, text_de = _trich_toan_van_docx(res_de.content)
+            doc_de, text_de = _trich_toan_van_docx(res_de.content)
+            khung_chum = [
+                t for t in doc_de.tables if len(t.rows) == 1 and len(t.columns) == 1
+            ]
+            assert len(khung_chum) == 2, f"Kỳ vọng 2 hộp ngữ liệu chùm 1x1, nhận {len(khung_chum)}"
             assert "PHẦN I. TRẮC NGHIỆM" in text_de, text_de
             assert "PHẦN II. TỰ LUẬN" in text_de, text_de
             assert text_de.count("Dùng ngữ liệu sau cho các câu") == 2, text_de
@@ -505,7 +512,82 @@ def _chay_kich_ban() -> None:
                 f"Xuất de/dap_an/zip hợp lệ (khớp {len(stt_de)} số câu Đề–Đáp án, 2 ngữ liệu chùm, nhóm a/b, 4 file trong ZIP)",
             )
 
-            # --- Bước 8: Xóa đề thi ---
+            # --- Bước 8: Kiểm chứng CRUD Kho câu hỏi (so_de_dang_dung, PUT re-embed, DELETE xóa mềm) ---
+            res_bank_all = client.get(
+                "/api/cau-hoi",
+                params={"ma_mon_hoc": MA_MON_TAM, "kich_thuoc_trang": 20, "trang": 1},
+            )
+            assert res_bank_all.status_code == 200, res_bank_all.text
+            ds_don_vi = res_bank_all.json()["danh_sach"]
+            assert len(ds_don_vi) == 6, ds_don_vi
+            assert all(dv["so_de_dang_dung"] == 1 for dv in ds_don_vi), ds_don_vi
+
+            # 8a. PUT câu đơn (ESSAY) -> tự động re-embed
+            dv_don = next(
+                dv for dv in ds_don_vi if not dv["la_nhom"] and dv["loai_cau"] == "ESSAY"
+            )
+            res_put_don = client.put(
+                f"/api/cau-hoi/{dv_don['ma_cau_hoi']}",
+                json={
+                    "noi_dung": (
+                        "Trình bày nguyên lý hàm băm chia lấy dư h(k) = k % m "
+                        "và nêu vai trò của số nguyên tố m khi tránh đụng độ."
+                    ),
+                    "ma_chuong": dv_don["ma_chuong"],
+                    "bloom": dv_don["ma_muc_do"],
+                    "clo": dv_don["clo"],
+                    "dap_an": dv_don["dap_an_dung"],
+                },
+            )
+            assert res_put_don.status_code == 200, res_put_don.text
+            assert res_put_don.json()["da_tinh_lai_vector"] is True
+
+            # 8b. PUT khối nhóm (sửa Đề dẫn Cha -> cascade re-embed toàn bộ ý con)
+            dv_nhom = next(
+                dv for dv in ds_don_vi if dv["la_nhom"] and dv["loai_cau"] == "GROUP_ESSAY"
+            )
+            res_put_nhom = client.put(
+                f"/api/cau-hoi/{dv_nhom['ma_cau_hoi']}",
+                json={
+                    "noi_dung": f"{dv_nhom['noi_dung']} (Phiên bản cập nhật Smoke E2E)",
+                    "ma_chuong": dv_nhom["ma_chuong"],
+                    "cac_y_con": [
+                        {
+                            "ma_cau_hoi": c["ma_cau_hoi"],
+                            "noi_dung": c["noi_dung"],
+                            "bloom": c["ma_muc_do"],
+                            "clo": c["clo"],
+                            "trong_so": c.get("trong_so"),
+                            "dap_an": c["dap_an_dung"],
+                        }
+                        for c in dv_nhom["cac_y_con"]
+                    ],
+                },
+            )
+            assert res_put_nhom.status_code == 200, res_put_nhom.text
+            assert res_put_nhom.json()["da_tinh_lai_vector"] is True
+
+            # 8c. DELETE xóa mềm 1 đơn vị đang thuộc đề đã lưu -> ẩn khỏi Kho câu hỏi, đề cũ giữ nguyên 9 câu
+            res_del_q = client.delete(f"/api/cau-hoi/{dv_don['ma_cau_hoi']}")
+            assert res_del_q.status_code == 200, res_del_q.text
+            assert res_del_q.json()["da_xoa"] is True
+
+            res_bank_after = client.get(
+                "/api/cau-hoi",
+                params={"ma_mon_hoc": MA_MON_TAM, "kich_thuoc_trang": 20, "trang": 1},
+            )
+            assert res_bank_after.status_code == 200, res_bank_after.text
+            assert res_bank_after.json()["tong_don_vi"] == 5, res_bank_after.json()
+
+            res_detail_after = client.get(f"/api/de-thi/{MA_DE_TAM}")
+            assert res_detail_after.status_code == 200, res_detail_after.text
+            assert len(res_detail_after.json()["cac_cau"]) == 9, res_detail_after.json()
+            _in_buoc(
+                8,
+                "Kiểm chứng CRUD Kho câu hỏi: so_de_dang_dung=1, PUT re-embed đơn & nhóm, DELETE xóa mềm giữ nguyên đề cũ (9 câu)",
+            )
+
+            # --- Bước 9: Xóa đề thi ---
             res_del = client.delete(f"/api/de-thi/{MA_DE_TAM}")
             assert res_del.status_code == 200, res_del.text
         finally:
@@ -517,9 +599,9 @@ def _chay_kich_ban() -> None:
         assert snapshot_sau == snapshot_truoc, (
             f"Snapshot tổng quan không khớp sau khi dọn dẹp: trước={snapshot_truoc}, sau={snapshot_sau}"
         )
-        _in_buoc(8, f"Xóa đề, dọn sạch {MA_MON_TAM} và đối chiếu snapshot khớp 100%: {snapshot_sau}")
+        _in_buoc(9, f"Xóa đề, dọn sạch {MA_MON_TAM} và đối chiếu snapshot khớp 100%: {snapshot_sau}")
 
 
 if __name__ == "__main__":
     _chay_kich_ban()
-    print("HOAN TAT SMOKE E2E: 8/8 BUOC PASS 100%.")
+    print("HOAN TAT SMOKE E2E: 9/9 BUOC PASS 100%.")
