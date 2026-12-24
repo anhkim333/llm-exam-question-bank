@@ -235,13 +235,14 @@
       ? savedList.map((d) => {
           const isSelected = currentSaved?.ma_de_thi === d.ma_de_thi;
           const savedAt = formatVnDateTime(d.ngay_tao);
-          const metaLine = `${savedAt ? `Lưu lúc ${savedAt} · ` : ''}${d.tong_so_cau} câu · ${d.thoi_gian_lam_bai} phút · Mã: ${d.ma_de_thi}`;
+          const timeHtml = savedAt ? `<span class="muted small-text saved-exam-time">${esc(savedAt)}</span>` : '';
           return `
-            <div class="item-card row-between wrap ${isSelected ? 'is-selected' : ''}">
-              <div>
+            <div class="item-card saved-exam-card ${isSelected ? 'is-selected' : ''}">
+              <div class="saved-exam-head">
                 <b>${esc(d.tieu_de)}</b>
-                <div class="muted small-text">${esc(metaLine)}</div>
+                ${timeHtml}
               </div>
+              <div class="muted small-text">${esc(d.ma_de_thi)} · ${esc(d.tong_so_cau)} câu · ${esc(d.thoi_gian_lam_bai)} phút</div>
               <div class="btn-group wrap">
                 <button class="btn btn-outline btn-sm" type="button" data-open-exam="${esc(d.ma_de_thi)}">Mở xem</button>
                 <button class="btn btn-outline btn-sm" type="button" data-reuse-exam="${esc(d.ma_de_thi)}">Dùng lại ma trận</button>
