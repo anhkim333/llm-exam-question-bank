@@ -717,10 +717,11 @@ def test_xuat_docx_danh_so_tuan_tu_khi_tron_mcq_essay() -> None:
 
     raw_da = exam_export.xuat_dap_an_docx(cac_cau_tron, tieu_de="Đề trộn", ma_mon_hoc="DSA")
     doc_da = Document(io.BytesIO(raw_da))
-    # Bảng 0: tiêu đề UNETI, Bảng 1: bảng đáp án MCQ
+    # Bảng 0: tiêu đề UNETI, Bảng 1: bảng đáp án MCQ ngang 2 hàng
     bang_mcq = doc_da.tables[1]
-    assert bang_mcq.rows[1].cells[0].text.strip() == "1"
-    assert bang_mcq.rows[1].cells[1].text.strip() == "B"
+    assert len(bang_mcq.rows) == 2 and len(bang_mcq.columns) == 2
+    assert [c.text.strip() for c in bang_mcq.rows[0].cells] == ["Câu", "1"]
+    assert [c.text.strip() for c in bang_mcq.rows[1].cells] == ["Đáp án", "B"]
     text_da = "\n".join(p.text for p in doc_da.paragraphs)
     assert "Câu 2 (5 điểm): Hướng dẫn tự luận" in text_da
 
@@ -1369,9 +1370,12 @@ def test_xuat_word_nhom_group_mcq_va_group_essay_va_routes_m3_tu_db() -> None:
     da_bytes = exam_export.xuat_dap_an_docx(cac_cau, tieu_de="Đề nhiều ý", ma_mon_hoc="DSA", ma_de="101")
     doc_da = Document(io.BytesIO(da_bytes))
     text_da = "\n".join(p.text for p in doc_da.paragraphs)
-    # Bảng đáp án MCQ phẳng 1..3
-    o_bang = [c.text.strip() for row in doc_da.tables[1].rows for c in row.cells]
-    assert "1" in o_bang and "2" in o_bang and "3" in o_bang
+    # Bảng đáp án MCQ ngang 3 hàng (3 câu điểm không đều: 2; 1,5; 1,5)
+    bang_mcq = doc_da.tables[1]
+    assert len(bang_mcq.rows) == 3 and len(bang_mcq.columns) == 4
+    assert [c.text.strip() for c in bang_mcq.rows[0].cells] == ["Câu", "1", "2", "3"]
+    assert [c.text.strip() for c in bang_mcq.rows[1].cells] == ["Đáp án", "B", "B", "A"]
+    assert [c.text.strip() for c in bang_mcq.rows[2].cells] == ["Điểm", "2", "1,5", "1,5"]
     # Hướng dẫn chấm tự luận khớp Câu 4 -> a), b)
     assert "Câu 4 (5 điểm):" in text_da
     assert "a) (2.5 điểm): Chọn chốt và phân hoạch." in text_da
@@ -1920,6 +1924,160 @@ def test_xuat_word_khung_ngu_lieu_cau_chum_bang_1_o_cant_split_va_giu_code() -> 
     o_essay = khung_ngu_lieu[1].rows[0].cells[0]
     assert "Dùng ngữ liệu sau cho câu 3:" in o_essay.paragraphs[0].text
     assert "    - Bảng SACH(MaSach, TenSach)" in o_essay.paragraphs[1].text
+
+
+def test_xuat_dap_an_mcq_hon_10_cau_chia_bang_ngang_diem_deu() -> None:
+    from docx.enum.table import WD_ALIGN_VERTICAL, WD_TABLE_ALIGNMENT
+    from docx.enum.text import WD_ALIGN_PARAGRAPH
+    from docx.oxml.ns import qn
+
+    ds_dap_an = ["A", "B", "C", "D"]
+    cac_cau = [
+        {
+            "thu_tu": i,
+            "loai_cau": "MCQ",
+            "noi_dung": f"Câu hỏi trắc nghiệm số {i}",
+            "lua_chon": {"A": "1", "B": "2", "C": "3", "D": "4"},
+            "dap_an_dung": ds_dap_an[(i - 1) % 4],
+            "diem": 0.5,
+        }
+        for i in range(1, 15)
+    ]
+
+    raw_da = exam_export.xuat_dap_an_docx(
+        cac_cau, tieu_de="Đề 14 câu MCQ", ma_mon_hoc="DSA", ma_de="101"
+    )
+    doc_da = Document(io.BytesIO(raw_da))
+
+    p_muc = next(p for p in doc_da.paragraphs if p.text.strip() == "I. BẢNG ĐÁP ÁN TRẮC NGHIỆM")
+    assert p_muc.paragraph_format.keep_with_next is True
+
+    p_chu_thich = next(
+        p for p in doc_da.paragraphs if "Mỗi câu trắc nghiệm đúng được 0,5 điểm" in p.text
+    )
+    assert p_chu_thich.paragraph_format.keep_with_next is True
+    assert all(r.italic is True for r in p_chu_thich.runs)
+
+    # Bảng 0: tiêu đề UNETI, Bảng 1..2: 2 bảng đáp án MCQ, Bảng 3: khung chữ ký
+    assert len(doc_da.tables) == 4
+    bang_1, bang_2 = doc_da.tables[1], doc_da.tables[2]
+
+    # Bảng 1: 10 câu (2 hàng x 11 cột), không thừa ô trống
+    assert len(bang_1.rows) == 2 and len(bang_1.columns) == 11
+    assert [c.text.strip() for c in bang_1.rows[0].cells] == ["Câu"] + [str(i) for i in range(1, 11)]
+    assert [c.text.strip() for c in bang_1.rows[1].cells] == ["Đáp án"] + [
+        ds_dap_an[(i - 1) % 4] for i in range(1, 11)
+    ]
+
+    # Bảng 2: 4 câu còn lại (2 hàng x 5 cột), không thừa ô trống
+    assert len(bang_2.rows) == 2 and len(bang_2.columns) == 5
+    assert [c.text.strip() for c in bang_2.rows[0].cells] == ["Câu", "11", "12", "13", "14"]
+    assert [c.text.strip() for c in bang_2.rows[1].cells] == ["Đáp án", "C", "D", "A", "B"]
+
+    # Kiểm tra độ rộng cố định, căn giữa, viền, cantSplit, nền xám F3F4F6, tcMar
+    dxa_nhan = round(2.2 * 1440 / 2.54)
+    dxa_cau = round(1.5 * 1440 / 2.54)
+    for bang, so_cau in ((bang_1, 10), (bang_2, 4)):
+        assert bang.alignment == WD_TABLE_ALIGNMENT.CENTER
+        tbl_pr = bang._tbl.tblPr
+        assert tbl_pr.find(qn("w:tblLayout")).get(qn("w:type")) == "fixed"
+        assert int(tbl_pr.find(qn("w:tblW")).get(qn("w:w"))) == dxa_nhan + so_cau * dxa_cau
+
+        borders = tbl_pr.find(qn("w:tblBorders"))
+        assert borders is not None
+        for canh in ("top", "left", "bottom", "right", "insideH", "insideV"):
+            el = borders.find(qn(f"w:{canh}"))
+            assert el is not None and el.get(qn("w:val")) == "single" and el.get(qn("w:sz")) == "4"
+
+        for r_idx, row in enumerate(bang.rows):
+            tr_pr = row._tr.find(qn("w:trPr"))
+            assert tr_pr is not None and tr_pr.find(qn("w:cantSplit")) is not None
+            for c_idx, cell in enumerate(row.cells):
+                assert cell.vertical_alignment == WD_ALIGN_VERTICAL.CENTER
+                assert cell.paragraphs[0].alignment == WD_ALIGN_PARAGRAPH.CENTER
+                assert all(r.bold is True for r in cell.paragraphs[0].runs)
+
+                tc_pr = cell._tc.find(qn("w:tcPr"))
+                assert tc_pr is not None
+                tc_w = tc_pr.find(qn("w:tcW"))
+                assert int(tc_w.get(qn("w:w"))) == (dxa_nhan if c_idx == 0 else dxa_cau)
+
+                tc_mar = tc_pr.find(qn("w:tcMar"))
+                assert tc_mar is not None
+                assert tc_mar.find(qn("w:top")).get(qn("w:w")) == "90"
+                assert tc_mar.find(qn("w:bottom")).get(qn("w:w")) == "90"
+
+                shd = tc_pr.find(qn("w:shd"))
+                if r_idx == 0 or c_idx == 0:
+                    assert shd is not None and shd.get(qn("w:fill")) == "F3F4F6"
+                else:
+                    assert shd is None
+
+
+def test_xuat_dap_an_mcq_diem_khong_deu_hien_hang_diem() -> None:
+    from docx.oxml.ns import qn
+
+    cac_cau = [
+        {
+            "thu_tu": 1,
+            "loai_cau": "MCQ",
+            "noi_dung": "Câu 1",
+            "lua_chon": {"A": "1", "B": "2", "C": "3", "D": "4"},
+            "dap_an_dung": "A",
+            "diem": 0.5,
+        },
+        {
+            "thu_tu": 2,
+            "loai_cau": "MCQ",
+            "noi_dung": "Câu 2",
+            "lua_chon": {"A": "1", "B": "2", "C": "3", "D": "4"},
+            "dap_an_dung": "B",
+            "diem": 1.0,
+        },
+        {
+            "thu_tu": 3,
+            "loai_cau": "MCQ",
+            "noi_dung": "Câu 3",
+            "lua_chon": {"A": "1", "B": "2", "C": "3", "D": "4"},
+            "dap_an_dung": "C",
+            "diem": 1.5,
+        },
+        {
+            "thu_tu": 4,
+            "loai_cau": "MCQ",
+            "noi_dung": "Câu 4",
+            "lua_chon": {"A": "1", "B": "2", "C": "3", "D": "4"},
+            "dap_an_dung": "D",
+            "diem": 2.0,
+        },
+    ]
+
+    raw_da = exam_export.xuat_dap_an_docx(
+        cac_cau, tieu_de="Đề MCQ lệch điểm", ma_mon_hoc="DSA", ma_de="102"
+    )
+    doc_da = Document(io.BytesIO(raw_da))
+
+    toan_van = "\n".join(p.text for p in doc_da.paragraphs)
+    assert "Mỗi câu trắc nghiệm đúng được" not in toan_van
+    p_muc = next(p for p in doc_da.paragraphs if p.text.strip() == "I. BẢNG ĐÁP ÁN TRẮC NGHIỆM")
+    assert p_muc.paragraph_format.keep_with_next is True
+
+    bang_mcq = doc_da.tables[1]
+    assert len(bang_mcq.rows) == 3 and len(bang_mcq.columns) == 5
+    assert [c.text.strip() for c in bang_mcq.rows[0].cells] == ["Câu", "1", "2", "3", "4"]
+    assert [c.text.strip() for c in bang_mcq.rows[1].cells] == ["Đáp án", "A", "B", "C", "D"]
+    assert [c.text.strip() for c in bang_mcq.rows[2].cells] == ["Điểm", "0,5", "1", "1,5", "2"]
+
+    for r_idx, row in enumerate(bang_mcq.rows):
+        assert row._tr.find(qn("w:trPr")).find(qn("w:cantSplit")) is not None
+        o_nhan = row.cells[0]
+        shd_nhan = o_nhan._tc.find(qn("w:tcPr")).find(qn("w:shd"))
+        assert shd_nhan is not None and shd_nhan.get(qn("w:fill")) == "F3F4F6"
+        assert all(r.bold is True for r in o_nhan.paragraphs[0].runs)
+        if r_idx == 2:
+            for cell in row.cells[1:]:
+                assert cell._tc.find(qn("w:tcPr")).find(qn("w:shd")) is None
+                assert all(not r.bold for r in cell.paragraphs[0].runs)
 
 
 

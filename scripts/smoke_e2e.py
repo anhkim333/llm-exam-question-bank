@@ -481,15 +481,22 @@ def _chay_kich_ban() -> None:
             res_da = client.get(f"/api/de-thi/{MA_DE_TAM}/xuat", params={"loai": "dap_an"})
             assert res_da.status_code == 200, res_da.text
             doc_da, text_da = _trich_toan_van_docx(res_da.content)
-            # Bảng 0: tiêu đề UNETI, Bảng 1: bảng đáp án MCQ
-            assert len(doc_da.tables) >= 2, "Thiếu bảng đáp án trắc nghiệm"
-            bang_mcq = doc_da.tables[1]
-            stt_mcq_da = [
-                int(row.cells[col].text.strip())
-                for row in bang_mcq.rows[1:]
-                for col in range(0, len(row.cells), 2)
-                if row.cells[col].text.strip()
+            cac_bang_mcq = [
+                t
+                for t in doc_da.tables
+                if len(t.rows) in (2, 3)
+                and len(t.columns) >= 2
+                and t.rows[0].cells[0].text.strip() == "Câu"
+                and t.rows[1].cells[0].text.strip() == "Đáp án"
             ]
+            assert len(cac_bang_mcq) >= 1, "Thiếu bảng đáp án trắc nghiệm"
+            stt_mcq_da: list[int] = []
+            for bang_mcq in cac_bang_mcq:
+                for col in range(1, len(bang_mcq.columns)):
+                    so_cau_txt = bang_mcq.rows[0].cells[col].text.strip()
+                    dap_an_txt = bang_mcq.rows[1].cells[col].text.strip()
+                    assert so_cau_txt and dap_an_txt, "Bảng đáp án MCQ chứa ô trống"
+                    stt_mcq_da.append(int(so_cau_txt))
             stt_essay_da = [int(m) for m in re.findall(r"Câu\s+(\d+)\s*\(", text_da)]
             stt_de = [int(m) for m in re.findall(r"Câu\s+(\d+)\s*\(", text_de)]
             assert stt_de == stt_mcq_da + stt_essay_da, (

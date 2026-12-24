@@ -7,7 +7,7 @@ from collections.abc import Mapping, Sequence
 from typing import Any
 
 from docx import Document
-from docx.enum.table import WD_TABLE_ALIGNMENT
+from docx.enum.table import WD_ALIGN_VERTICAL, WD_TABLE_ALIGNMENT
 from docx.enum.text import WD_ALIGN_PARAGRAPH
 from docx.oxml import OxmlElement
 from docx.oxml.ns import qn
@@ -20,6 +20,9 @@ TEN_TRUONG_MAC_DINH = "TRƯỜNG ĐẠI HỌC KINH TẾ - KỸ THUẬT CÔNG NGH
 TEN_KHOA_MAC_DINH = "KHOA CÔNG NGHỆ THÔNG TIN"
 _GACH_NGANG_NGAN = "──────────────"
 _DO_RONG_COT_TIEU_DE_CM = (8.25, 8.95)
+_SO_CAU_MOI_BANG_MCQ = 10
+_DO_RONG_COT_NHAN_MCQ_CM = 2.2
+_DO_RONG_COT_CAU_MCQ_CM = 1.5
 
 
 def _lay(doi_tuong: Any, khoa: str, mac_dinh: Any = "") -> Any:
@@ -108,6 +111,8 @@ def _them_doan(
 def _ghi_o_bang(o: Any, van_ban: str, *, co_chu: float = 11, dam: bool = False) -> None:
     p = o.paragraphs[0]
     p.alignment = WD_ALIGN_PARAGRAPH.CENTER
+    p.paragraph_format.space_before = Pt(0.0)
+    p.paragraph_format.space_after = Pt(0.0)
     _them_run(p, van_ban, co_chu=co_chu, dam=dam)
 
 
@@ -604,6 +609,126 @@ def xuat_de_thi_docx(
     return _luu_bytes(doc)
 
 
+def _doc_diem_cau(cau: Any) -> float:
+    try:
+        so = float(_lay(cau, "diem", 0.0) or 0.0)
+    except (TypeError, ValueError):
+        return 0.0
+    return round(so, 2) if so > 0 else 0.0
+
+
+def _dinh_dang_so_diem_vn(diem: float) -> str:
+    return f"{diem:g}".replace(".", ",")
+
+
+def _dat_vien_bang_dap_an(bang: Any) -> None:
+    tbl_pr = bang._tbl.tblPr
+    cu = tbl_pr.find(qn("w:tblBorders"))
+    if cu is not None:
+        tbl_pr.remove(cu)
+    borders = OxmlElement("w:tblBorders")
+    for canh in ("top", "left", "bottom", "right", "insideH", "insideV"):
+        el = OxmlElement(f"w:{canh}")
+        el.set(qn("w:val"), "single")
+        el.set(qn("w:sz"), "4")
+        el.set(qn("w:space"), "0")
+        el.set(qn("w:color"), "000000")
+        borders.append(el)
+    tbl_pr.append(borders)
+
+
+def _dat_style_o_bang_dap_an(o: Any, *, nen_xam: bool = False) -> None:
+    tc_pr = o._tc.get_or_add_tcPr()
+    if nen_xam:
+        shd = OxmlElement("w:shd")
+        shd.set(qn("w:val"), "clear")
+        shd.set(qn("w:color"), "auto")
+        shd.set(qn("w:fill"), "F3F4F6")
+        tc_pr.append(shd)
+    tc_mar = OxmlElement("w:tcMar")
+    for canh, dxa in (("top", "90"), ("bottom", "90"), ("left", "60"), ("right", "60")):
+        mar_el = OxmlElement(f"w:{canh}")
+        mar_el.set(qn("w:w"), dxa)
+        mar_el.set(qn("w:type"), "dxa")
+        tc_mar.append(mar_el)
+    tc_pr.append(tc_mar)
+    o.vertical_alignment = WD_ALIGN_VERTICAL.CENTER
+
+
+def _ve_bang_dap_an_mcq(doc: Any, mcq: Sequence[Any]) -> None:
+    ds_diem = [_doc_diem_cau(cau) for cau in mcq]
+    cac_muc_diem = set(ds_diem)
+    diem_khac_nhau = len(cac_muc_diem) > 1
+    diem_deu = next(iter(cac_muc_diem)) if len(cac_muc_diem) == 1 else 0.0
+    co_chu_thich_diem = not diem_khac_nhau and diem_deu > 0
+
+    p_muc = _them_doan(
+        doc,
+        "I. BẢNG ĐÁP ÁN TRẮC NGHIỆM",
+        co_chu=12,
+        dam=True,
+        khoang_truoc=4.0,
+        khoang_sau=2.0 if co_chu_thich_diem else 4.0,
+    )
+    p_muc.paragraph_format.keep_with_next = True
+
+    if co_chu_thich_diem:
+        p_chu_thich = _them_doan(
+            doc,
+            f"Mỗi câu trắc nghiệm đúng được {_dinh_dang_so_diem_vn(diem_deu)} điểm.",
+            co_chu=11,
+            nghieng=True,
+            khoang_truoc=0.0,
+            khoang_sau=4.0,
+        )
+        p_chu_thich.paragraph_format.keep_with_next = True
+
+    so_hang = 3 if diem_khac_nhau else 2
+    nhan_hang = ("Câu", "Đáp án", "Điểm") if diem_khac_nhau else ("Câu", "Đáp án")
+
+    for bat_dau in range(0, len(mcq), _SO_CAU_MOI_BANG_MCQ):
+        if bat_dau > 0:
+            p_dem = _them_doan(doc, "", khoang_truoc=0.0, khoang_sau=4.0)
+            p_dem.paragraph_format.line_spacing = Pt(6.0)
+
+        khoi = mcq[bat_dau : bat_dau + _SO_CAU_MOI_BANG_MCQ]
+        so_cau_khoi = len(khoi)
+        bang = doc.add_table(rows=so_hang, cols=so_cau_khoi + 1)
+        bang.alignment = WD_TABLE_ALIGNMENT.CENTER
+        do_rong_cm = (_DO_RONG_COT_NHAN_MCQ_CM,) + (_DO_RONG_COT_CAU_MCQ_CM,) * so_cau_khoi
+        _dat_bo_cuc_bang_co_dinh(bang, do_rong_cm)
+        _dat_vien_bang_dap_an(bang)
+
+        for row in bang.rows:
+            tr_pr = row._tr.get_or_add_trPr()
+            tr_pr.append(OxmlElement("w:cantSplit"))
+
+        for r_idx, nhan in enumerate(nhan_hang):
+            o_nhan = bang.rows[r_idx].cells[0]
+            _dat_style_o_bang_dap_an(o_nhan, nen_xam=True)
+            _ghi_o_bang(o_nhan, nhan, dam=True)
+
+        for idx_trong_khoi, cau in enumerate(khoi):
+            cot = idx_trong_khoi + 1
+            stt_cau = bat_dau + idx_trong_khoi + 1
+            da = str(_lay_truong_cau(cau, "dap_an_dung", "")).strip() or "-"
+
+            o_cau = bang.rows[0].cells[cot]
+            _dat_style_o_bang_dap_an(o_cau, nen_xam=True)
+            _ghi_o_bang(o_cau, str(stt_cau), dam=True)
+
+            o_da = bang.rows[1].cells[cot]
+            _dat_style_o_bang_dap_an(o_da, nen_xam=False)
+            _ghi_o_bang(o_da, da, dam=True)
+
+            if diem_khac_nhau:
+                diem_cau = ds_diem[bat_dau + idx_trong_khoi]
+                chuoi_diem = _dinh_dang_so_diem_vn(diem_cau) if diem_cau > 0 else "-"
+                o_diem = bang.rows[2].cells[cot]
+                _dat_style_o_bang_dap_an(o_diem, nen_xam=False)
+                _ghi_o_bang(o_diem, chuoi_diem, dam=False)
+
+
 def xuat_dap_an_docx(
     cac_cau: Sequence[Any],
     *,
@@ -635,25 +760,7 @@ def xuat_dap_an_docx(
     mcq, essay = _tach_nhom_cau(cac_cau)
 
     if mcq:
-        _them_doan(
-            doc, "I. BẢNG ĐÁP ÁN TRẮC NGHIỆM", co_chu=12, dam=True, khoang_truoc=4.0
-        )
-        so_cot_cap = min(5, len(mcq))
-        so_hang = (len(mcq) + so_cot_cap - 1) // so_cot_cap
-        bang = doc.add_table(rows=so_hang + 1, cols=so_cot_cap * 2)
-        bang.style = "Table Grid"
-        bang.alignment = WD_TABLE_ALIGNMENT.CENTER
-
-        for c in range(so_cot_cap):
-            _ghi_o_bang(bang.rows[0].cells[c * 2], "Câu", dam=True)
-            _ghi_o_bang(bang.rows[0].cells[c * 2 + 1], "Đáp án", dam=True)
-
-        for idx, cau in enumerate(mcq):
-            hang = idx // so_cot_cap + 1
-            cot = (idx % so_cot_cap) * 2
-            da = str(_lay_truong_cau(cau, "dap_an_dung", "")).strip() or "-"
-            _ghi_o_bang(bang.rows[hang].cells[cot], str(idx + 1))
-            _ghi_o_bang(bang.rows[hang].cells[cot + 1], da, dam=True)
+        _ve_bang_dap_an_mcq(doc, mcq)
 
     if essay:
         tieu_muc = "II. HƯỚNG DẪN CHẤM TỰ LUẬN" if mcq else "I. HƯỚNG DẪN CHẤM TỰ LUẬN"
