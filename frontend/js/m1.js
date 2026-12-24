@@ -2,8 +2,8 @@
   'use strict';
 
   const {
-    $, esc, formatQuestionTypeLabel, state, api, toast, setBusy, refreshCatalog, onCatalogChange,
-    toggleSymbolPopover, closeSymbolPopover,
+    $, esc, formatQuestionTypeLabel, formatSimilarityPct, isAbortError, state, api, toast, setBusy,
+    refreshCatalog, onCatalogChange, toggleSymbolPopover, closeSymbolPopover,
   } = window.SQB;
 
   const OPTS = ['A', 'B', 'C', 'D'];
@@ -12,6 +12,10 @@
   const MAX_LEN = 5000;
   const MIN_CHILDREN = 1;
   const MAX_CHILDREN = 12;
+  const AUTO_STS_DEBOUNCE_MS = 1200;
+  const AUTO_STS_MIN_LEN = 20;
+  const AUTO_STS_LOADING_TEXT = 'Đang kiểm tra trùng lặp...';
+  const HAS_ALNUM_RE = /[\p{L}\p{N}]/u;
 
   const STATUS_META = {
     MOI: { cls: 'badge-ok', text: 'MỚI (An toàn)', short: 'Mới' },
@@ -58,6 +62,12 @@
   let importFilter = 'ALL';
   let lastCourse = '';
   let manualChecking = false;
+  let autoStsTimer = null;
+  let autoStsAbortCtrl = null;
+  let stsReqId = 0;
+  let autoStsPrevMeta = 'Chưa kiểm tra';
+  let autoStsLastActiveChildUid = null;
+  const autoStsSigMap = new Map();
 
   /* ---- Pure helpers ---- */
 
@@ -208,27 +218,47 @@
 
   /* ---- Hiển thị cột phải STS ---- */
 
-  const renderBadge = (status, cos) => {
-    if (!status || !STATUS_META[status]) return '<span class="badge badge-neutral">Chưa kiểm tra</span>';
-    return `<span class="badge ${STATUS_META[status].cls}">${esc(STATUS_META[status].short)}${cos == null ? '' : esc(` (${Number(cos).toFixed(2)})`)}</span>`;
+  const formatCosineTitle = (cos) => {
+    if (cos == null || cos === '') return '';
+    const n = Number(cos);
+    return Number.isFinite(n) ? `Cosine ${n.toFixed(4)}` : '';
   };
 
+  const renderBadge = (status, cos) => {
+    if (!status || !STATUS_META[status]) return '<span class="badge badge-neutral">Chưa kiểm tra</span>';
+    const pct = formatSimilarityPct(cos);
+    const title = formatCosineTitle(cos);
+    const titleAttr = title ? ` title="${esc(title)}"` : '';
+    return `<span class="badge ${esc(STATUS_META[status].cls)}"${titleAttr}>${esc(STATUS_META[status].short)}${pct ? esc(` (${pct})`) : ''}</span>`;
+  };
+
+  function updateChildBadgeDom(uid, stsResult) {
+    const slot = $('q-children-list')?.querySelector(`[data-child-badge="${CSS.escape(String(uid))}"]`);
+    if (!slot) return;
+    slot.innerHTML = stsResult?.ket_luan ? renderBadge(stsResult.ket_luan, stsResult.diem_cao_nhat) : '';
+  }
+
   function renderStsEmpty() {
+    autoStsPrevMeta = 'Chưa kiểm tra';
     $('sts-meta').textContent = 'Chưa kiểm tra';
     $('sts-panel').innerHTML = `
       <div class="empty-box">
         <p>Nhập câu hỏi bên trái rồi bấm <b>Kiểm tra trùng lặp</b>, hoặc bấm vào một dòng trong bảng Import để xem đối chiếu chi tiết.</p>
-        <p class="muted">Ngưỡng mặc định: Cosine &ge; 0.85 là <b>Trùng</b> · 0.65 – 0.85 là <b>Nghi trùng</b> · &lt; 0.65 là <b>Mới</b>.</p>
+        <p class="muted">Ngưỡng mặc định: &ge; 85.0% (Cosine 0.85) là <b>Trùng</b> · 65.0% – 85.0% là <b>Nghi trùng</b> · &lt; 65.0% là <b>Mới</b>.</p>
       </div>`;
   }
 
   function renderStsResult(data, contextLabel = '') {
     if (!data) return renderStsEmpty();
     const meta = STATUS_META[data.ket_luan] || STATUS_META.MOI;
-    const maxCos = data.diem_cao_nhat == null ? '—' : Number(data.diem_cao_nhat).toFixed(4);
+    const maxPct = formatSimilarityPct(data.diem_cao_nhat) || '—';
+    const maxTitle = formatCosineTitle(data.diem_cao_nhat);
+    const maxTitleAttr = maxTitle ? ` title="${esc(maxTitle)}"` : '';
     const list = data.ung_vien || [];
 
-    $('sts-meta').textContent = `Thuật toán: ${data.thuat_toan || 'COSINE'}`;
+    const metaText = `Thuật toán: ${data.thuat_toan || 'COSINE'}`;
+    autoStsPrevMeta = metaText;
+    $('sts-meta').textContent = metaText;
     const traps = list.flatMap((u) => u.ly_do_bay || []);
     const trapHtml = traps.length
       ? `<div class="alert alert-warn"><b>Cảnh báo bẫy ngữ nghĩa (đã hạ xuống Nghi trùng):</b><ul>${traps.map((t) => `<li>${esc(t)}</li>`).join('')}</ul></div>`
@@ -238,13 +268,16 @@
       ? list.map((u) => {
           const b = STATUS_META[u.ket_luan] || STATUS_META.MOI;
           const tags = [u.ten_chuong, u.ten_muc_do, u.clo].filter(Boolean).join(' · ');
-          return `<div class="item-card"><div class="row-between wrap"><span class="badge ${b.cls}">${esc(u.ma_hien_thi || '#' + u.ma_cau_hoi)} · Cosine ${Number(u.diem_cosine).toFixed(4)}</span><span class="muted">${esc(tags)}</span></div>${u.noi_dung_cha ? `<div class="sts-parent-ctx"><b>Ngữ cảnh Cha:</b> ${esc(u.noi_dung_cha)}</div>` : ''}<p class="item-text">${esc(u.noi_dung)}</p>${(u.ly_do_bay || []).length ? `<div class="trap-line">Cảnh báo: ${esc(u.ly_do_bay.join(' · '))}</div>` : ''}</div>`;
+          const uPct = formatSimilarityPct(u.diem_cosine) || '0.0%';
+          const uTitle = formatCosineTitle(u.diem_cosine);
+          const uTitleAttr = uTitle ? ` title="${esc(uTitle)}"` : '';
+          return `<div class="item-card"><div class="row-between wrap"><span class="badge ${esc(b.cls)}"${uTitleAttr}>${esc(u.ma_hien_thi || '#' + u.ma_cau_hoi)} · ${esc(uPct)} tương đồng</span><span class="muted">${esc(tags)}</span></div>${u.noi_dung_cha ? `<div class="sts-parent-ctx"><b>Ngữ cảnh Cha:</b> ${esc(u.noi_dung_cha)}</div>` : ''}<p class="item-text">${esc(u.noi_dung)}</p>${(u.ly_do_bay || []).length ? `<div class="trap-line">Cảnh báo: ${esc(u.ly_do_bay.join(' · '))}</div>` : ''}</div>`;
         }).join('')
       : '<p class="muted">Không tìm thấy câu hỏi tương đồng nào trong học phần này.</p>';
 
     $('sts-panel').innerHTML = `
       ${contextLabel ? `<div class="mode-note">Đang đối chiếu: <b>${esc(contextLabel)}</b></div>` : ''}
-      <div class="summary-bar"><span class="badge ${meta.cls}">${meta.text}</span><span>Cosine cao nhất: <b>${esc(maxCos)}</b></span></div>
+      <div class="summary-bar"><span class="badge ${esc(meta.cls)}">${esc(meta.text)}</span><span>Độ tương đồng cao nhất: <b${maxTitleAttr}>${esc(maxPct)}</b></span></div>
       ${trapHtml}
       <div class="stack-sm">${cards}</div>`;
   }
@@ -253,23 +286,165 @@
     if (!results.length) return renderStsEmpty();
     const worst = results.reduce((w, r) => ((STATUS_RANK[r.data?.ket_luan] || 0) > (STATUS_RANK[w] || 0) ? r.data.ket_luan : w), 'MOI');
     const meta = STATUS_META[worst] || STATUS_META.MOI;
-    $('sts-meta').textContent = `Đã quét ${results.length} ý con`;
+    const metaText = `Đã quét ${results.length} ý con`;
+    autoStsPrevMeta = metaText;
+    $('sts-meta').textContent = metaText;
 
     const cards = results.map((r) => {
       const b = STATUS_META[r.data?.ket_luan] || STATUS_META.MOI;
-      const maxCos = r.data?.diem_cao_nhat == null ? '—' : Number(r.data.diem_cao_nhat).toFixed(4);
+      const maxPct = formatSimilarityPct(r.data?.diem_cao_nhat);
+      const maxTitle = formatCosineTitle(r.data?.diem_cao_nhat);
+      const maxTitleAttr = maxTitle ? ` title="${esc(maxTitle)}"` : '';
+      const badgeText = maxPct ? `${b.short} · ${maxPct}` : b.short;
       const top = (r.data?.ung_vien || [])[0];
       const candHtml = top
         ? `${top.noi_dung_cha ? `<div class="sts-parent-ctx"><b>Ngữ cảnh Cha:</b> ${esc(top.noi_dung_cha)}</div>` : ''}
            <p class="item-text small-text"><b>Gần nhất (${esc(top.ma_hien_thi || '#' + top.ma_cau_hoi)}):</b> ${esc(top.noi_dung)}</p>
            ${(top.ly_do_bay || []).length ? `<div class="trap-line">Cảnh báo: ${esc(top.ly_do_bay.join(' · '))}</div>` : ''}`
         : '<p class="muted small-text">Không tìm thấy câu hỏi tương đồng trong học phần này.</p>';
-      return `<div class="item-card"><div class="row-between wrap"><b>${esc(r.label)}</b><span class="badge ${b.cls}">${esc(b.short)} · Cosine ${esc(maxCos)}</span></div>${candHtml}</div>`;
+      return `<div class="item-card"><div class="row-between wrap"><b>${esc(r.label)}</b><span class="badge ${esc(b.cls)}"${maxTitleAttr}>${esc(badgeText)}</span></div>${candHtml}</div>`;
     }).join('');
 
     $('sts-panel').innerHTML = `
-      <div class="summary-bar"><span class="badge ${meta.cls}">${meta.text}</span><span>Tổng hợp <b>${results.length}</b> ý con</span></div>
+      <div class="summary-bar"><span class="badge ${esc(meta.cls)}">${esc(meta.text)}</span><span>Tổng hợp <b>${esc(results.length)}</b> ý con</span></div>
       <div class="stack-sm">${cards}</div>`;
+  }
+
+  /* ---- Quét trùng tự động chạy ngầm (silent + debounce + AbortController) ---- */
+
+  function restoreAutoStsMeta() {
+    const metaEl = $('sts-meta');
+    if (metaEl && metaEl.textContent === AUTO_STS_LOADING_TEXT) {
+      metaEl.textContent = autoStsPrevMeta || 'Chưa kiểm tra';
+    }
+  }
+
+  function cancelAutoSts() {
+    if (autoStsTimer !== null) {
+      clearTimeout(autoStsTimer);
+      autoStsTimer = null;
+    }
+    if (autoStsAbortCtrl) {
+      autoStsAbortCtrl.abort();
+      autoStsAbortCtrl = null;
+    }
+    stsReqId += 1;
+    restoreAutoStsMeta();
+  }
+
+  function resetAutoStsCache() {
+    autoStsSigMap.clear();
+    autoStsLastActiveChildUid = null;
+  }
+
+  function isManualViewActive() {
+    return state.activeView === 'm1' && !$('m1-manual')?.classList.contains('is-hidden');
+  }
+
+  function buildStsSignature(course, parentText, noiDung, dapAnMcq) {
+    return JSON.stringify([course, parentText, noiDung, dapAnMcq]);
+  }
+
+  function buildAutoStsTarget(childUid = null) {
+    if (!state.selectedCourse || manualChecking || !isManualViewActive()) return null;
+    const mode = getMode();
+    if (!mode.isGroup) {
+      const noi_dung = $('q-content').value.trim();
+      if (noi_dung.length < AUTO_STS_MIN_LEN || !HAS_ALNUM_RE.test(noi_dung)) return null;
+      const key = document.querySelector('input[name="q-correct"]:checked')?.value || 'A';
+      const dap_an_mcq = mode.loai_cau === 'MCQ' ? $(`opt-${key}`).value.trim() : '';
+      return {
+        key: 'single',
+        childUid: null,
+        isGroup: false,
+        noi_dung,
+        noi_dung_cha: '',
+        dap_an_mcq,
+        sig: buildStsSignature(state.selectedCourse, '', noi_dung, dap_an_mcq),
+      };
+    }
+
+    if (childUid == null) return null;
+    const idx = manualState.children.findIndex((c) => c.uid === childUid);
+    if (idx < 0) return null;
+    const child = manualState.children[idx];
+    const noi_dung = String(child.noi_dung || '').trim();
+    if (noi_dung.length < AUTO_STS_MIN_LEN || !HAS_ALNUM_RE.test(noi_dung)) return null;
+    const noi_dung_cha = $('q-content').value.trim();
+    const dap_an_mcq = manualState.baseType === 'MCQ' ? String(child.lua_chon?.[child.dap_an_mcq || 'A'] || '').trim() : '';
+    return {
+      key: `child:${child.uid}`,
+      childUid: child.uid,
+      isGroup: true,
+      noi_dung,
+      noi_dung_cha,
+      dap_an_mcq,
+      sig: buildStsSignature(state.selectedCourse, noi_dung_cha, noi_dung, dap_an_mcq),
+    };
+  }
+
+  async function runAutoStsCheck(childUid = null) {
+    const target = buildAutoStsTarget(childUid);
+    if (!target) return;
+    if (autoStsSigMap.get(target.key) === target.sig) return;
+
+    cancelAutoSts();
+    const reqId = stsReqId;
+    const targetCourse = state.selectedCourse;
+    const ctrl = new AbortController();
+    autoStsAbortCtrl = ctrl;
+
+    const metaEl = $('sts-meta');
+    if (metaEl && metaEl.textContent !== AUTO_STS_LOADING_TEXT) {
+      autoStsPrevMeta = metaEl.textContent || 'Chưa kiểm tra';
+    }
+    if (metaEl) metaEl.textContent = AUTO_STS_LOADING_TEXT;
+
+    try {
+      const body = {
+        ma_mon_hoc: targetCourse,
+        noi_dung: target.noi_dung,
+        top_k: 5,
+        ghi_log: false,
+        dap_an_dung_noi_dung: target.dap_an_mcq,
+      };
+      if (target.isGroup) body.noi_dung_cha = target.noi_dung_cha;
+      const res = await api('/api/cau-hoi/kiem-tra-trung', {
+        method: 'POST',
+        body: JSON.stringify(body),
+        signal: ctrl.signal,
+      });
+      if (reqId !== stsReqId || state.selectedCourse !== targetCourse || !isManualViewActive()) return;
+
+      let contextLabel = '';
+      if (target.isGroup) {
+        const curIdx = manualState.children.findIndex((c) => c.uid === target.childUid);
+        if (curIdx < 0) return;
+        manualState.children[curIdx].stsResult = res;
+        updateChildBadgeDom(target.childUid, res);
+        contextLabel = formatChildLabel(getMode(), curIdx);
+      }
+      autoStsSigMap.set(target.key, target.sig);
+      renderStsResult(res, contextLabel);
+    } catch (err) {
+      if (autoStsAbortCtrl === ctrl) autoStsAbortCtrl = null;
+      if (reqId === stsReqId) restoreAutoStsMeta();
+      if (isAbortError(err, ctrl.signal)) return;
+    } finally {
+      if (autoStsAbortCtrl === ctrl) autoStsAbortCtrl = null;
+    }
+  }
+
+  function scheduleAutoSts(childUid = null, delayMs = AUTO_STS_DEBOUNCE_MS) {
+    cancelAutoSts();
+    if (delayMs <= 0) {
+      runAutoStsCheck(childUid);
+      return;
+    }
+    autoStsTimer = setTimeout(() => {
+      autoStsTimer = null;
+      runAutoStsCheck(childUid);
+    }, delayMs);
   }
 
   /* ---- Nhập tay 2 tầng (6 dạng câu hỏi) ---- */
@@ -289,7 +464,7 @@
         <div class="child-head">
           <b>${esc(label)}</b>
           <div class="child-actions">
-            ${badge}
+            <span data-child-badge="${esc(child.uid)}">${badge}</span>
             <button class="btn btn-outline btn-xs" type="button" data-action="check-child-sts" data-child-uid="${child.uid}" ${manualChecking ? 'disabled' : ''}>Kiểm tra trùng</button>
             <button class="btn btn-quiet btn-xs" type="button" data-action="remove-child" data-child-uid="${child.uid}" ${canRemove ? '' : 'disabled'}>Xóa</button>
           </div>
@@ -315,6 +490,8 @@
   }
 
   function renderManualMode() {
+    cancelAutoSts();
+    resetAutoStsCache();
     closeSymbolPopover();
     const mode = getMode();
     document.querySelectorAll('#q-structure-group .chip').forEach((b) => b.classList.toggle('is-active', b.dataset.structure === manualState.structure));
@@ -338,6 +515,8 @@
   }
 
   function clearDraft() {
+    cancelAutoSts();
+    resetAutoStsCache();
     closeSymbolPopover();
     $('q-content').value = '';
     $('q-counter').textContent = `0 / ${MAX_LEN}`;
@@ -352,6 +531,7 @@
   }
 
   async function runManualStsCheck(entries, triggerBtn, busyLabel) {
+    cancelAutoSts();
     const targetCourse = state.selectedCourse;
     const isGroup = getMode().isGroup;
     const parentText = isGroup ? $('q-content').value.trim() : '';
@@ -368,6 +548,8 @@
         if (isGroup) body.noi_dung_cha = parentText;
         const res = await api('/api/cau-hoi/kiem-tra-trung', { method: 'POST', body: JSON.stringify(body) });
         if (state.selectedCourse !== targetCourse) return;
+        const sigKey = entry.child ? `child:${entry.child.uid}` : 'single';
+        autoStsSigMap.set(sigKey, buildStsSignature(targetCourse, isGroup ? parentText : '', entry.noi_dung, entry.dap_an_mcq));
         if (entry.child) entry.child.stsResult = res;
         results.push({ label: entry.label, data: res });
       }
@@ -416,6 +598,7 @@
   }
 
   async function handleSaveQuestion() {
+    cancelAutoSts();
     let payload;
     try { payload = buildManualPayload(); } catch (err) { return toast(err.message, 'err'); }
     const btn = $('btn-save-q');
@@ -494,6 +677,7 @@
   }
 
   async function handleReadImport() {
+    cancelAutoSts();
     if (!state.selectedCourse) return toast('Hãy chọn một học phần trước.', 'err');
     const file = $('imp-file').files[0];
     if (!file) return toast('Hãy chọn file .xlsx hoặc .docx trước.', 'err');
@@ -553,6 +737,7 @@
 
       if (state.selectedCourse === targetCourse) {
         if (res.da_luu > 0 || res.trung_hash > 0) {
+          resetAutoStsCache();
           const savedIds = new Set(selBlocks.filter((b) => !didBlockFail(b, loiList)).map((b) => b.blockId));
           importBlocks = importBlocks.filter((b) => !savedIds.has(b.blockId));
         }
@@ -586,12 +771,29 @@
     if (!child || !field) return;
     if (field.startsWith('opt_')) {
       const k = field.slice(4);
-      if (OPTS.includes(k)) child.lua_chon[k] = e.target.value;
+      if (OPTS.includes(k)) {
+        child.lua_chon[k] = e.target.value;
+        if (e.type === 'input' && manualState.baseType === 'MCQ' && (child.dap_an_mcq || 'A') === k) {
+          autoStsLastActiveChildUid = child.uid;
+          scheduleAutoSts(child.uid, AUTO_STS_DEBOUNCE_MS);
+        }
+      }
     } else if (field === 'bloom') {
       child.bloom = Number(e.target.value) || 1;
     } else {
       child[field] = e.target.value;
-      if (field === 'noi_dung') child.stsResult = null;
+      if (field === 'noi_dung') {
+        child.stsResult = null;
+        updateChildBadgeDom(child.uid, null);
+        autoStsSigMap.delete(`child:${child.uid}`);
+        if (e.type === 'input') {
+          autoStsLastActiveChildUid = child.uid;
+          scheduleAutoSts(child.uid, AUTO_STS_DEBOUNCE_MS);
+        }
+      } else if (field === 'dap_an_mcq' && e.type === 'change' && manualState.baseType === 'MCQ') {
+        autoStsLastActiveChildUid = child.uid;
+        scheduleAutoSts(child.uid, AUTO_STS_DEBOUNCE_MS);
+      }
     }
   }
 
@@ -602,11 +804,18 @@
     onCatalogChange(() => {
       if (state.selectedCourse === lastCourse) return;
       lastCourse = state.selectedCourse;
+      cancelAutoSts();
+      resetAutoStsCache();
       resetImportPreview();
       renderStsEmpty();
     });
 
+    document.addEventListener('sqb:view', (e) => {
+      if (e.detail?.view !== 'm1') cancelAutoSts();
+    });
+
     document.querySelectorAll('[data-m1tab]').forEach((b) => b.addEventListener('click', () => {
+      cancelAutoSts();
       closeSymbolPopover();
       const t = b.dataset.m1tab;
       document.querySelectorAll('[data-m1tab]').forEach((x) => x.classList.toggle('is-active', x.dataset.m1tab === t));
@@ -626,7 +835,49 @@
       renderManualMode();
     });
 
-    $('q-content').addEventListener('input', (e) => { $('q-counter').textContent = `${e.target.value.length} / ${MAX_LEN}`; });
+    $('q-content').addEventListener('input', (e) => {
+      $('q-counter').textContent = `${e.target.value.length} / ${MAX_LEN}`;
+      if (getMode().isGroup) {
+        autoStsSigMap.clear();
+        manualState.children.forEach((c) => {
+          if (c.stsResult) {
+            c.stsResult = null;
+            updateChildBadgeDom(c.uid, null);
+          }
+        });
+        if (autoStsLastActiveChildUid != null) {
+          scheduleAutoSts(autoStsLastActiveChildUid, AUTO_STS_DEBOUNCE_MS);
+        } else {
+          cancelAutoSts();
+        }
+      } else {
+        scheduleAutoSts(null, AUTO_STS_DEBOUNCE_MS);
+      }
+    });
+
+    $('q-content').addEventListener('blur', () => {
+      if (!getMode().isGroup) {
+        scheduleAutoSts(null, 0);
+      } else if (autoStsLastActiveChildUid != null) {
+        scheduleAutoSts(autoStsLastActiveChildUid, 0);
+      }
+    });
+
+    document.querySelectorAll('input[name="q-correct"]').forEach((r) => r.addEventListener('change', () => {
+      const mode = getMode();
+      if (!mode.isGroup && mode.loai_cau === 'MCQ') {
+        scheduleAutoSts(null, AUTO_STS_DEBOUNCE_MS);
+      }
+    }));
+
+    OPTS.forEach((k) => {
+      $(`opt-${k}`).addEventListener('input', () => {
+        const mode = getMode();
+        if (mode.isGroup || mode.loai_cau !== 'MCQ') return;
+        const checked = document.querySelector('input[name="q-correct"]:checked')?.value || 'A';
+        if (checked === k) scheduleAutoSts(null, AUTO_STS_DEBOUNCE_MS);
+      });
+    });
 
     $('btn-add-child').addEventListener('click', () => {
       if (manualState.children.length >= MAX_CHILDREN) return toast(`Mỗi nhóm hỗ trợ tối đa ${MAX_CHILDREN} ý con khi nhập tay.`, 'warn');
@@ -648,6 +899,9 @@
       const uid = Number(actionBtn.dataset.childUid);
       if (actionBtn.dataset.action === 'remove-child') {
         if (manualState.children.length <= MIN_CHILDREN) return;
+        cancelAutoSts();
+        autoStsSigMap.delete(`child:${uid}`);
+        if (autoStsLastActiveChildUid === uid) autoStsLastActiveChildUid = null;
         closeSymbolPopover();
         manualState.children = manualState.children.filter((c) => c.uid !== uid);
         renderChildrenList();
@@ -658,6 +912,14 @@
 
     $('q-children-list').addEventListener('input', syncChildField);
     $('q-children-list').addEventListener('change', syncChildField);
+    $('q-children-list').addEventListener('focusout', (e) => {
+      if (!e.target?.matches?.('textarea[data-field="noi_dung"]')) return;
+      const card = e.target.closest('.child-card[data-child-uid]');
+      if (!card) return;
+      const uid = Number(card.dataset.childUid);
+      autoStsLastActiveChildUid = uid;
+      scheduleAutoSts(uid, 0);
+    });
     $('btn-clear-q').addEventListener('click', clearDraft);
     $('btn-check-sts').addEventListener('click', () => handleCheckSts());
     $('btn-save-q').addEventListener('click', handleSaveQuestion);

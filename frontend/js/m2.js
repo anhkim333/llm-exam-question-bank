@@ -2,7 +2,7 @@
   'use strict';
 
   const {
-    $, esc, formatQuestionTypeLabel, state, api, toast, setBusy, onCatalogChange,
+    $, esc, formatQuestionTypeLabel, formatSimilarityPct, state, api, toast, setBusy, onCatalogChange,
     toggleSymbolPopover, closeSymbolPopover,
   } = window.SQB;
   let lastCourse = '';
@@ -55,11 +55,15 @@
       const parentHtml = parentText
         ? `<div class="sts-parent-ctx"><b>${esc(formatParentContextTitle(c))}</b>\n${esc(parentText)}</div>`
         : '';
+      const totalPct = formatSimilarityPct(c.diem_lien_quan) || '0.0%';
+      const cosPct = formatSimilarityPct(c.diem_cosine) || '0.0%';
+      const totalTitle = `Điểm tổng hợp STR: ${Number(c.diem_lien_quan ?? 0).toFixed(4)}`;
+      const cosTitle = `Cosine: ${Number(c.diem_cosine ?? 0).toFixed(4)}`;
       return `
         <div class="item-card">
           <div class="row-between wrap">
-            <span class="badge ${esc(b.cls)}">#${esc(idx + 1)} · ${esc(b.text)} (${esc(Number(c.diem_lien_quan).toFixed(3))})</span>
-            <span class="muted">Cosine: ${esc(Number(c.diem_cosine).toFixed(4))}</span>
+            <span class="badge ${esc(b.cls)}" title="${esc(totalTitle)}">#${esc(idx + 1)} · ${esc(b.text)} · Tổng hợp ${esc(totalPct)}</span>
+            <span class="muted" title="${esc(cosTitle)}">Tương đồng: <b>${esc(cosPct)}</b></span>
           </div>
           ${parentHtml}
           <p class="item-text">${esc(c.noi_dung)}</p>

@@ -1802,6 +1802,71 @@ def test_put_cau_hoi_nhom_cascade_reembed_va_dong_bo_chuong_bloom(
     assert res_bad_children.status_code == 400
 
 
+def test_api_kiem_tra_trung_truyen_ghi_log_false_khong_ghi_lich_su(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from fastapi.testclient import TestClient
+
+    from api import main as main_mod
+    from core.sts_processing import sts
+
+    captured_flags: list[bool] = []
+    log_calls: list[dict[str, Any]] = []
+
+    def _fake_ghi_log(**kw: Any) -> int:
+        log_calls.append(kw)
+        return 555
+
+    pt = sts.PhuThuoc(
+        tim_theo_hash=lambda *_: None,
+        ma_hoa=lambda _: [1.0],
+        tim_top_k=lambda *a, **k: [
+            {
+                "ma_cau_hoi": 30,
+                "noi_dung": "Ngăn xếp (Stack) hoạt động theo cơ chế nào?",
+                "diem_tuong_dong": 0.92,
+            }
+        ],
+        ghi_log_trung=_fake_ghi_log,
+    )
+    orig_kiem_tra = sts.kiem_tra_trung
+
+    def _spy_kiem_tra(*args: Any, **kwargs: Any) -> sts.KetQuaKiemTra:
+        captured_flags.append(bool(kwargs.get("ghi_log")))
+        kwargs["phu_thuoc"] = pt
+        return orig_kiem_tra(*args, **kwargs)
+
+    monkeypatch.setattr(sts, "kiem_tra_trung", _spy_kiem_tra)
+    client = TestClient(main_mod.app, raise_server_exceptions=False)
+
+    res_silent = client.post(
+        "/api/cau-hoi/kiem-tra-trung",
+        json={
+            "ma_mon_hoc": "DSA",
+            "noi_dung": "Cơ chế hoạt động của ngăn xếp (Stack) là gì?",
+            "ghi_log": False,
+        },
+    )
+    assert res_silent.status_code == 200, res_silent.text
+    assert res_silent.json()["ma_lich_su"] is None
+    assert captured_flags == [False]
+    assert log_calls == []
+
+    # Mặc định không truyền ghi_log -> True (tương thích ngược)
+    res_default = client.post(
+        "/api/cau-hoi/kiem-tra-trung",
+        json={
+            "ma_mon_hoc": "DSA",
+            "noi_dung": "Cơ chế hoạt động của ngăn xếp (Stack) là gì?",
+        },
+    )
+    assert res_default.status_code == 200, res_default.text
+    assert res_default.json()["ma_lich_su"] == 555
+    assert captured_flags == [False, True]
+    assert len(log_calls) == 1
+
+
+
 
 
 

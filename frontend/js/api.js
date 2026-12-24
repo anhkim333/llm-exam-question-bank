@@ -21,6 +21,18 @@
     return loai || 'Tự luận';
   }
 
+  function formatSimilarityPct(score) {
+    if (score == null || score === '') return '';
+    const n = Number(score);
+    if (!Number.isFinite(n)) return '';
+    const clamped = Math.max(0, Math.min(1, n));
+    return `${(clamped * 100).toFixed(1)}%`;
+  }
+
+  function isAbortError(err, signal = null) {
+    return err?.name === 'AbortError' || Boolean(signal?.aborted);
+  }
+
   function setApiStatus(connected) {
     const st = $('api-status');
     if (!st) return;
@@ -59,7 +71,8 @@
     let res;
     try {
       res = await fetch(`${API_BASE}${path}`, options);
-    } catch {
+    } catch (err) {
+      if (isAbortError(err, options.signal)) throw err;
       setApiStatus(false);
       throw new Error(`Không kết nối được tới máy chủ API (${API_BASE}). Hãy kiểm tra uvicorn đang chạy.`);
     }
@@ -75,6 +88,9 @@
       headers: { ...headers, ...(options.headers || {}) },
     });
     const data = await res.json().catch(() => ({}));
+    if (options.signal?.aborted) {
+      throw new DOMException('Aborted', 'AbortError');
+    }
     if (!res.ok) {
       throw new Error(extractErrorMessage(data, `Lỗi HTTP ${res.status}`));
     }
@@ -322,7 +338,9 @@
     $,
     esc,
     formatQuestionTypeLabel,
+    formatSimilarityPct,
     formatVnDateTime,
+    isAbortError,
     state,
     api,
     downloadFile,

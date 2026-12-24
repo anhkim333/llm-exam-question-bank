@@ -680,4 +680,52 @@ def test_sts_phan_biet_hai_cau_con_cung_loi_hoi_nhung_khac_cau_cha() -> None:
     ) == []
 
 
+def test_sts_ghi_log_false_khong_ghi_lich_su_trung() -> None:
+    logs: list[dict[str, Any]] = []
+
+    def _ghi_log(**kw: Any) -> int:
+        logs.append(kw)
+        return 123
+
+    # Nhánh 1: Trùng Hash nhưng ghi_log=False -> không ghi lịch sử
+    pt_hash = sts.PhuThuoc(
+        tim_theo_hash=lambda *_: {
+            "ma_cau_hoi": 7,
+            "noi_dung": "Stack là gì?",
+            "ma_mon_hoc": "DSA",
+        },
+        ma_hoa=lambda _: [1.0],
+        tim_top_k=lambda *a, **k: [],
+        ghi_log_trung=_ghi_log,
+    )
+    kq_hash = sts.kiem_tra_trung("Stack là gì?", "DSA", ghi_log=False, phu_thuoc=pt_hash)
+    assert kq_hash.ket_luan == sts.TRUNG
+    assert kq_hash.ma_lich_su is None
+    assert logs == []
+
+    # Nhánh 2: Trùng Vector (Cosine >= 0.85) nhưng ghi_log=False -> không ghi lịch sử
+    pt_vec = sts.PhuThuoc(
+        tim_theo_hash=lambda *_: None,
+        ma_hoa=lambda _: [1.0],
+        tim_top_k=lambda *a, **k: [
+            {
+                "ma_cau_hoi": 15,
+                "noi_dung": "Ngăn xếp hoạt động theo nguyên tắc nào?",
+                "diem_tuong_dong": 0.93,
+            }
+        ],
+        ghi_log_trung=_ghi_log,
+    )
+    kq_vec = sts.kiem_tra_trung(
+        "Nguyên tắc hoạt động của ngăn xếp là gì?",
+        "DSA",
+        ghi_log=False,
+        phu_thuoc=pt_vec,
+    )
+    assert kq_vec.ket_luan == sts.TRUNG
+    assert kq_vec.ma_lich_su is None
+    assert logs == []
+
+
+
 
