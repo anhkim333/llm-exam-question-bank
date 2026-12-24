@@ -14,8 +14,7 @@ __pycache__/
 *.log
 *.docx
 *.xlsx
-!data/*.xlsx
-!data/*.docx
+!data/kho_cau_hoi.xlsx
 ~$*.xlsx
 ~$*.docx
 .cache/
