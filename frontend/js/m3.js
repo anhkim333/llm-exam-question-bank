@@ -1,7 +1,10 @@
 (() => {
   'use strict';
 
-  const { $, esc, state, api, downloadFile, toast, setBusy, onCatalogChange, currentCourseObj } = window.SQB;
+  const {
+    $, esc, formatVnDateTime, state, api, downloadFile, toast, setBusy,
+    onCatalogChange, currentCourseObj,
+  } = window.SQB;
   const CLOS = ['CLO1', 'CLO2', 'CLO3', 'CLO4'];
 
   let currentDraft = null;   // KetQuaSinhDe từ /sinh-thu
@@ -525,7 +528,9 @@
       if (currentDraft === draftRef) {
         draftSaved = true;
       }
-      toast(`Đã lưu vào Kho đề thi (${res.ma_de_thi}).`, 'ok');
+      const savedAt = formatVnDateTime(res.ngay_tao);
+      const timeNote = savedAt ? ` lúc ${savedAt}` : '';
+      toast(`Đã lưu vào Kho đề thi${timeNote} (${res.ma_de_thi}).`, 'ok');
       document.dispatchEvent(new CustomEvent('sqb:exam-saved', { detail: { ma_de_thi: res.ma_de_thi } }));
     } catch (err) {
       toast(err.message, 'err');

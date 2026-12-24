@@ -1746,5 +1746,82 @@ def test_xuat_docx_gom_y_con_cung_cha_khi_xen_ke_va_lech_thu_tu() -> None:
     )
 
 
+def test_phan_biet_het_ngan_sach_va_vo_nghiem(monkeypatch: pytest.MonkeyPatch) -> None:
+    from core.exam_generation import question_gen, solver
+
+    uv = _tao_ung_vien(4)
+    ma_tran = kiem_tra_ma_tran(
+        MaTranDeThi(ma_mon_hoc="DSA", tieu_de="Đề test ngân sách", tong_so_cau=2, seed=42)
+    )
+
+    # 1. Trực tiếp trên solver: chạm ngân sách bước (het_ngan_sach=True) vs vô nghiệm thật (False)
+    tt_het: dict[str, bool] = {}
+    assert (
+        solver.giai_chon_cau(uv, {}, ma_tran, 42, max_buoc=0, trang_thai_dung=tt_het)
+        is None
+    )
+    assert tt_het["het_ngan_sach"] is True
+
+    xung_dot_day_du = {
+        u["ma_cau_hoi"]: {
+            v["ma_cau_hoi"] for v in uv if v["ma_cau_hoi"] != u["ma_cau_hoi"]
+        }
+        for u in uv
+    }
+    tt_vo: dict[str, bool] = {}
+    assert (
+        solver.giai_chon_cau(
+            uv, xung_dot_day_du, ma_tran, 42, trang_thai_dung=tt_vo
+        )
+        is None
+    )
+    assert tt_vo["het_ngan_sach"] is False
+
+    # 2. Qua sinh_de_tu_dong: vô nghiệm thật báo thông điệp không tìm được tổ hợp
+    cac_cap_xung_dot = [
+        (uv[i]["ma_cau_hoi"], uv[j]["ma_cau_hoi"], 0.92)
+        for i in range(len(uv))
+        for j in range(i + 1, len(uv))
+    ]
+    pt_vo = PhuThuocSinhDe(
+        lay_ung_vien=lambda *_a, **_kw: uv,
+        lay_cap_xung_dot=lambda *_a, **_kw: cac_cap_xung_dot,
+    )
+    kq_vo = sinh_de_tu_dong(ma_tran, phu_thuoc=pt_vo)
+    assert kq_vo.kha_thi is False
+    assert "Không tìm được tổ hợp câu hỏi" in kq_vo.loi_kha_thi[0]
+    assert "Hết thời gian" not in kq_vo.loi_kha_thi[0]
+
+    # 3. Qua sinh_de_tu_dong: chạm ngân sách duyệt báo thông điệp hết thời gian/ngân sách
+    giai_goc = solver.giai_chon_cau
+
+    def _giai_het_buoc(
+        ung_vien_arg: list[dict[str, Any]],
+        xung_dot_arg: dict[int, set[int]],
+        ma_tran_arg: MaTranDeThi,
+        seed_arg: int,
+        *,
+        trang_thai_dung: dict[str, bool] | None = None,
+    ) -> list[dict[str, Any]] | None:
+        return giai_goc(
+            ung_vien_arg,
+            xung_dot_arg,
+            ma_tran_arg,
+            seed_arg,
+            max_buoc=0,
+            trang_thai_dung=trang_thai_dung,
+        )
+
+    monkeypatch.setattr(question_gen, "giai_chon_cau", _giai_het_buoc)
+    pt_het = PhuThuocSinhDe(
+        lay_ung_vien=lambda *_a, **_kw: uv,
+        lay_cap_xung_dot=lambda *_a, **_kw: [],
+    )
+    kq_het = sinh_de_tu_dong(ma_tran, phu_thuoc=pt_het)
+    assert kq_het.kha_thi is False
+    assert "Hết thời gian/ngân sách tìm kiếm" in kq_het.loi_kha_thi[0]
+
+
+
 
 

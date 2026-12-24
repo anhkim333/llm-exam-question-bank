@@ -150,6 +150,7 @@ textarea.ctrl { min-height: 84px; resize: vertical; }
 
 /* Buttons & Badges */
 .actions { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding-top: 6px; }
+.actions-end { justify-content: flex-end; }
 .actions-right, .btn-group { display: flex; gap: 8px; align-items: center; }
 .btn {
   min-height: 40px;
@@ -224,6 +225,7 @@ textarea.ctrl { min-height: 84px; resize: vertical; }
 .exam-cluster-q:first-child { border-top: none; padding-top: 2px; }
 .exam-subparts { display: flex; flex-direction: column; gap: 8px; padding-left: 16px; margin-top: 2px; }
 .exam-subpart { display: flex; flex-direction: column; gap: 4px; }
+.saved-toolbar-left { display: flex; align-items: center; gap: 8px; }
 .saved-var-ctrl { display: inline-flex; align-items: center; gap: 6px; }
 .ctrl-narrow { width: 68px; }
 
@@ -330,6 +332,7 @@ textarea.ctrl { min-height: 84px; resize: vertical; }
 .bank-group-card { border-left: 3px solid var(--navy); }
 .bank-children { display: flex; flex-direction: column; gap: 8px; padding-left: 14px; border-left: 2px solid var(--line-soft); margin-top: 4px; }
 .bank-child-item { padding: 8px 10px; border-radius: 6px; background: var(--bg); display: flex; flex-direction: column; gap: 6px; }
+#bank-pager { display: flex; justify-content: center; align-items: center; gap: 16px; padding-top: 4px; }
 
 @media (max-width: 980px) {
   .grid-2, .grid-opt, .q-opts, .bank-filter-grid { grid-template-columns: 1fr; }

@@ -256,6 +256,34 @@
     pop.style.top = `${Math.round(top)}px`;
   }
 
+  const VN_DATETIME_FMT = new Intl.DateTimeFormat('vi-VN', {
+    timeZone: 'Asia/Ho_Chi_Minh',
+    day: '2-digit',
+    month: '2-digit',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false,
+  });
+
+  function formatVnDateTime(isoInput) {
+    if (!isoInput) return '';
+    let raw = String(isoInput).trim();
+    if (!raw) return '';
+    if (/^\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}/.test(raw) && !/(?:Z|[+-]\d{2}:?\d{2})$/i.test(raw)) {
+      raw = `${raw.replace(' ', 'T')}Z`;
+    }
+    const dt = new Date(raw);
+    if (Number.isNaN(dt.getTime())) return '';
+    const parts = {};
+    for (const p of VN_DATETIME_FMT.formatToParts(dt)) {
+      if (p.type !== 'literal') parts[p.type] = p.value;
+    }
+    const hh = parts.hour === '24' ? '00' : parts.hour;
+    if (!parts.day || !parts.month || !parts.year || !hh || !parts.minute) return '';
+    return `${parts.day}/${parts.month}/${parts.year} ${hh}:${parts.minute}`;
+  }
+
   async function initApp() {
     document.querySelectorAll('.nav-btn').forEach((b) =>
       b.addEventListener('click', () => switchView(b.dataset.view))
@@ -283,6 +311,7 @@
   window.SQB = {
     $,
     esc,
+    formatVnDateTime,
     state,
     api,
     downloadFile,
