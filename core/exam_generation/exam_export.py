@@ -363,17 +363,52 @@ def _ghi_ngu_lieu_chum(
         p_dan.paragraph_format.left_indent = Cm(0.3)
 
 
+def _ep_int_an_toan(gia_tri: Any) -> int | None:
+    if gia_tri is None or isinstance(gia_tri, bool):
+        return None
+    if isinstance(gia_tri, int):
+        return gia_tri
+    chuoi = str(gia_tri).strip()
+    if not chuoi:
+        return None
+    try:
+        return int(chuoi)
+    except ValueError:
+        return None
+
+
+def _khoa_sap_xep_y_con(cau: Any) -> tuple[int, int, int, int]:
+    thu_tu_y = _ep_int_an_toan(_lay(cau, "thu_tu_y", None))
+    ma_cau = _ep_int_an_toan(_lay(cau, "ma_cau_hoi", None))
+    return (
+        1 if thu_tu_y is None else 0,
+        thu_tu_y if thu_tu_y is not None else 0,
+        1 if ma_cau is None else 0,
+        ma_cau if ma_cau is not None else 0,
+    )
+
+
 def _gom_khoi_xuat(cac_cau: Sequence[Any]) -> list[tuple[int | None, str, list[Any]]]:
-    """Gom các câu hỏi liên tiếp có cùng ma_cau_cha để in đúng bố cục nhóm trên file Word."""
+    """Gom mọi ý con có cùng ma_cau_cha về vị trí xuất hiện đầu tiên của nhóm."""
     cac_khoi: list[tuple[int | None, str, list[Any]]] = []
+    vi_tri_nhom: dict[int, int] = {}
     for cau in cac_cau:
-        cha_raw = _lay(cau, "ma_cau_cha", None)
-        cha_id = int(cha_raw) if cha_raw not in (None, "") else None
+        cha_id = _ep_int_an_toan(_lay(cau, "ma_cau_cha", None))
         noi_dung_cha = str(_lay(cau, "noi_dung_cha", "")).strip()
-        if cha_id is not None and cac_khoi and cac_khoi[-1][0] == cha_id:
-            cac_khoi[-1][2].append(cau)
+        if cha_id is not None and cha_id in vi_tri_nhom:
+            idx = vi_tri_nhom[cha_id]
+            old_id, old_nd, ds_y = cac_khoi[idx]
+            ds_y.append(cau)
+            if not old_nd and noi_dung_cha:
+                cac_khoi[idx] = (old_id, noi_dung_cha, ds_y)
         else:
+            if cha_id is not None:
+                vi_tri_nhom[cha_id] = len(cac_khoi)
             cac_khoi.append((cha_id, noi_dung_cha, [cau]))
+
+    for cha_id, _, ds_y in cac_khoi:
+        if cha_id is not None and len(ds_y) > 1:
+            ds_y.sort(key=_khoa_sap_xep_y_con)
     return cac_khoi
 
 

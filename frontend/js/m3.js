@@ -169,13 +169,31 @@
 
   function groupContiguousByParent(list) {
     const groups = [];
+    const indexByParent = new Map();
     for (const q of list) {
-      const prev = groups[groups.length - 1];
-      if (q.ma_cau_cha !== null && prev && prev.ma_cau_cha === q.ma_cau_cha) {
-        prev.items.push(q);
-        if (!prev.noi_dung_cha && q.noi_dung_cha) prev.noi_dung_cha = q.noi_dung_cha;
+      const parentId = parseNullableInt(q?.ma_cau_cha);
+      if (parentId !== null && indexByParent.has(parentId)) {
+        const grp = groups[indexByParent.get(parentId)];
+        grp.items.push(q);
+        if (!grp.noi_dung_cha && q.noi_dung_cha) grp.noi_dung_cha = q.noi_dung_cha;
       } else {
-        groups.push({ ma_cau_cha: q.ma_cau_cha, noi_dung_cha: q.noi_dung_cha, items: [q] });
+        if (parentId !== null) indexByParent.set(parentId, groups.length);
+        groups.push({ ma_cau_cha: parentId, noi_dung_cha: q.noi_dung_cha, items: [q] });
+      }
+    }
+    for (const grp of groups) {
+      if (grp.ma_cau_cha !== null && grp.items.length > 1) {
+        grp.items.sort((a, b) => {
+          const ta = parseNullableInt(a?.thu_tu_y);
+          const tb = parseNullableInt(b?.thu_tu_y);
+          if ((ta === null) !== (tb === null)) return ta === null ? 1 : -1;
+          if (ta !== null && ta !== tb) return ta - tb;
+          const ma = parseNullableInt(a?.ma_cau_hoi);
+          const mb = parseNullableInt(b?.ma_cau_hoi);
+          if ((ma === null) !== (mb === null)) return ma === null ? 1 : -1;
+          if (ma !== null && ma !== mb) return ma - mb;
+          return 0;
+        });
       }
     }
     return groups;

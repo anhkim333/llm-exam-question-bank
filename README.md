@@ -90,13 +90,13 @@ Mở trình duyệt tại http://127.0.0.1:5500 *(hoặc dùng nút **Go Live** 
 
 ## Nạp dữ liệu mẫu ban đầu
 
-CSDL khởi tạo mới chỉ nạp sẵn 4 mức Bloom, chưa có học phần và câu hỏi.
+CSDL khởi tạo mới từ [`database/init_db.sql`](database/init_db.sql) đã nạp sẵn **4 mức Bloom** cùng **2 học phần cơ sở** là `DSA` (*Cấu trúc dữ liệu và Giải thuật*) và `CSDL` (*Cơ sở dữ liệu*), chưa có câu hỏi.
 
-1. Tạo học phần mẫu qua Swagger (`http://127.0.0.1:8000/docs` → `POST /api/mon-hoc`):
+1. *(Chỉ làm bước này khi muốn tạo thêm học phần mới; không gọi lại với `DSA` hoặc `CSDL` vì sẽ trả lỗi `400` do trùng mã)* — tạo học phần qua Swagger (`http://127.0.0.1:8000/docs` → `POST /api/mon-hoc`):
    ```json
    {
-     "ma_mon_hoc": "DSA",
-     "ten_mon_hoc": "Cấu trúc dữ liệu và Giải thuật",
+     "ma_mon_hoc": "LTDT",
+     "ten_mon_hoc": "Lý thuyết đồ thị",
      "mo_ta": ""
    }
    ```
@@ -108,10 +108,10 @@ File mẫu gồm **94 câu** (69 trắc nghiệm, 25 tự luận) thuộc 7 chư
 
 ## Kiểm thử (Offline)
 
-Bộ test dùng Dependency Injection nên không cần bật Docker hay nạp mô hình AI (hiện có **113 passed**):
+Bộ test dùng Dependency Injection nên không cần bật Docker hay nạp mô hình AI (hiện có **114 passed**):
 
-```bash
-python -m pytest tests/ -q
+```powershell
+.venv\Scripts\python.exe -m pytest tests/ -q
 ```
 
 Chạy đầy đủ kiểm soát chất lượng trước khi commit (`ruff`, `mypy`, `pytest`):

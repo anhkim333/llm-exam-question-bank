@@ -26,7 +26,7 @@ flowchart LR
 | --- | --- | --- |
 | Giao diện | [`frontend/`](../frontend/) | Giao diện tối giản, cỡ chữ 15px, tách gọn 6 module JS (`js/api.js`, `js/m1.js`, `js/m2.js`, `js/m3.js`, `js/archive_questions.js`, `js/archive_exams.js`) phục vụ 3 module AI và tab **Kho lưu trữ** (`Kho câu hỏi` chỉ-đọc + `Kho đề thi` hỗ trợ xuất file & `Dùng lại ma trận`); gọi API tại `http://127.0.0.1:8000` |
 | Xử lý | [`api/`](../api/), [`core/`](../core/) | `api/` kiểm tra hợp đồng dữ liệu (Pydantic) và trả HTTP/file; `core/` chứa toàn bộ thuật toán nghiệp vụ |
-| Dữ liệu | [`database/`](../database/) | Lược đồ 7 bảng, 5 chỉ mục và dữ liệu 4 mức Bloom khởi tạo |
+| Dữ liệu | [`database/`](../database/) | Lược đồ 7 bảng, 5 chỉ mục, 4 mức Bloom và 2 học phần cơ sở (`DSA`, `CSDL`) khởi tạo |
 
 Lý do tách `api/` khỏi `core/`: toàn bộ thuật toán lõi chạy và kiểm thử trực tiếp được mà không cần khởi động máy chủ HTTP hay PostgreSQL.
 
@@ -68,7 +68,7 @@ Kết quả gồm `ket_luan`, `trung_hash`, `thuat_toan`, `diem_cao_nhat`, `ung_
 
 ### 2.2. Tìm kiếm liên quan (STR)
 
-Hệ thống lấy ít nhất `max(50, 5 × top_k)` ứng viên gần nhất theo cosine (áp lọc cứng Học phần, Chương, Loại câu), sau đó xếp hạng tinh:
+Hệ thống lấy ít nhất `max(100, 5 × top_k)` ứng viên gần nhất theo cosine (áp lọc cứng Học phần, Chương, Loại câu), sau đó xếp hạng tinh:
 
 ```text
 Score = 0.70 × Sim_STS + 0.15 × Match_Bloom + 0.15 × Match_CLO
@@ -165,7 +165,7 @@ Lưu ý: khóa của `rang_buoc_chuong` là `ma_chuong` trong CSDL (lấy từ `
 
 Văn bản đã tách từ chỉ dùng khi mã hóa, không lưu vào CSDL. Cột `ten_model` đảm bảo không so lẫn vector của các mô hình khác nhau.
 
-core/embed.py đóng vai trò lớp bọc mã hóa vector, giúp thay mô hình embedding tập trung tại một điểm; lưu ý đồng bộ số chiều vector(768) ở CSDL nếu đổi sang mô hình khác chiều.
+`core/embed.py` đóng vai trò lớp bọc mã hóa vector, giúp thay mô hình embedding tập trung tại một điểm; lưu ý đồng bộ số chiều vector (`768`) ở CSDL nếu đổi sang mô hình khác chiều.
 
 #### [`db.py`](../core/db.py) — truy cập dữ liệu
 
@@ -191,9 +191,9 @@ Toàn bộ truy vấn dùng tham số hóa `%s` (chống SQL injection) và tín
 | File | Thành phần | Nhiệm vụ |
 | --- | --- | --- |
 | [`sts.py`](../core/sts_processing/sts.py) | `kiem_tra_trung`, `phan_loai`, `kiem_tra_nguong`, `ap_hau_kiem`, `danh_gia_ung_vien`, `tao_phu_thuoc_that`; lớp `UngVien`, `KetQuaKiemTra`, `PhuThuoc` | Điều phối kiểm tra 2 tầng (Hash → Cosine Top-k) và áp hậu kiểm |
-| [`sts_rules.py`](../core/sts_processing/sts_rules.py) | `kiem_tra_bay`, `canh_bao_dap_an_mcq` | Bộ luật hậu kiểm bắt các cặp câu dễ dương tính giả ở Bi-Encoder |
+| [`sts_rules.py`](../core/sts_processing/sts_rules.py) | `kiem_tra_bay`, `canh_bao_dap_an_mcq`, `canh_bao_ngu_canh_cha` | Bộ luật hậu kiểm bắt các cặp câu dễ dương tính giả ở Bi-Encoder |
 
-Bốn nhóm luật hậu kiểm trong `sts_rules.py`:
+Năm nhóm luật hậu kiểm trong `sts_rules.py`:
 
 | Luật | Ví dụ cặp bị hạ xuống `NGHI_TRUNG` |
 | --- | --- |
@@ -201,6 +201,7 @@ Bốn nhóm luật hậu kiểm trong `sts_rules.py`:
 | Cặp thuật ngữ đối lập | `BFS`/`DFS`, `LIFO`/`FIFO`, `tăng dần`/`giảm dần`, `tiền`/`trung`/`hậu thứ tự` |
 | Sai khác số liệu | `"mảng 5 phần tử"` và `"mảng 10 phần tử"` |
 | Khác nội dung đáp án đúng MCQ | `O(1)` và `O(n)` |
+| Khác đề dẫn Cha (`canh_bao_ngu_canh_cha`) | Hai câu con giống lời hỏi (`"Tính độ phức tạp"`) nhưng thuộc hai đề dẫn Cha khác nhau |
 
 ### 3.4. `str_processing/` — tìm kiếm liên quan
 
@@ -300,7 +301,7 @@ Các hàm điều phối nhận phụ thuộc qua tham số `phu_thuoc` (Depende
 | [`test_m2_str.py`](../tests/test_m2_str.py) | Công thức trọng số động, xếp hạng, tham số sai, kiểm tra không trùng route API |
 | [`test_m3_generation.py`](../tests/test_m3_generation.py) | Kiểm tra ma trận, pre-check, gom khối `ExamUnit`, chọn câu tránh xung đột cấp khối, chia điểm trọng số tròn 10.00, đảo mã đề, xuất `.docx`/`.zip` và API |
 
-Tổng số ca kiểm thử `pytest` offline thực thi hiện tại là **113 passed**. File [`.pre-commit-config.yaml`](../.pre-commit-config.yaml) cấu hình chạy tự động 3 bước: `ruff --fix`, `mypy` và `pytest`.
+Tổng số ca kiểm thử `pytest` offline thực thi hiện tại là **114 passed**. File [`.pre-commit-config.yaml`](../.pre-commit-config.yaml) cấu hình chạy tự động 3 bước: `ruff --fix`, `mypy` và `pytest`.
 
 ## 7. Giới hạn hiện tại
 

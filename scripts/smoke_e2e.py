@@ -1,0 +1,525 @@
+"""Kịch bản E2E Smoke Test chạy thật trên PostgreSQL + FastAPI + Bi-Encoder.
+
+Chạy bằng:
+    .venv\\Scripts\\python.exe scripts\\smoke_e2e.py
+"""
+
+from __future__ import annotations
+
+import io
+import re
+import sys
+import zipfile
+from pathlib import Path
+from typing import Any
+
+from docx import Document
+from fastapi.testclient import TestClient
+
+ROOT_DIR = Path(__file__).resolve().parent.parent
+if str(ROOT_DIR) not in sys.path:
+    sys.path.insert(0, str(ROOT_DIR))
+
+from api.main import app
+from core import db
+
+MA_MON_TAM = "ZZSMOKE"
+MA_DE_TAM = "ZZSMOKE_DE01"
+
+
+def don_sach_mon_tam(ma_mon_hoc: str = MA_MON_TAM) -> None:
+    """Xóa sạch dữ liệu môn tạm theo đúng thứ tự khóa ngoại lá -> gốc."""
+    ma_mon = ma_mon_hoc.strip().upper()
+    conn = db.get_connection()
+    try:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                DELETE FROM lich_su_kiem_tra_trung
+                WHERE ma_cau_hoi_trung IN (
+                    SELECT ch.ma_cau_hoi
+                    FROM cau_hoi ch
+                    JOIN chuong c ON c.ma_chuong = ch.ma_chuong
+                    WHERE c.ma_mon_hoc = %s
+                )
+                   OR ma_cau_hoi_goc IN (
+                    SELECT ch.ma_cau_hoi
+                    FROM cau_hoi ch
+                    JOIN chuong c ON c.ma_chuong = ch.ma_chuong
+                    WHERE c.ma_mon_hoc = %s
+                )
+                """,
+                (ma_mon, ma_mon),
+            )
+            cur.execute(
+                """
+                DELETE FROM chi_tiet_de_thi
+                WHERE ma_de_thi IN (
+                    SELECT ma_de_thi FROM de_thi WHERE ma_mon_hoc = %s
+                )
+                   OR ma_cau_hoi IN (
+                    SELECT ch.ma_cau_hoi
+                    FROM cau_hoi ch
+                    JOIN chuong c ON c.ma_chuong = ch.ma_chuong
+                    WHERE c.ma_mon_hoc = %s
+                )
+                """,
+                (ma_mon, ma_mon),
+            )
+            cur.execute("DELETE FROM de_thi WHERE ma_mon_hoc = %s", (ma_mon,))
+            cur.execute(
+                """
+                DELETE FROM cau_hoi
+                WHERE ma_cau_cha IS NOT NULL
+                  AND ma_chuong IN (SELECT ma_chuong FROM chuong WHERE ma_mon_hoc = %s)
+                """,
+                (ma_mon,),
+            )
+            cur.execute(
+                """
+                DELETE FROM cau_hoi
+                WHERE ma_chuong IN (SELECT ma_chuong FROM chuong WHERE ma_mon_hoc = %s)
+                """,
+                (ma_mon,),
+            )
+            cur.execute("DELETE FROM chuong WHERE ma_mon_hoc = %s", (ma_mon,))
+            cur.execute("DELETE FROM mon_hoc WHERE ma_mon_hoc = %s", (ma_mon,))
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
+
+
+def _in_buoc(so_buoc: int, thong_diep: str) -> None:
+    print(f"[PASS][Bước {so_buoc}] {thong_diep}")
+
+
+def _trich_toan_van_docx(raw_bytes: bytes) -> tuple[Document, str]:
+    doc = Document(io.BytesIO(raw_bytes))
+    text = "\n".join(p.text for p in doc.paragraphs)
+    return doc, text
+
+
+def _chay_kich_ban() -> None:
+    # Dọn trước phòng trường hợp lần chạy trước bị ngắt giữa chừng
+    don_sach_mon_tam(MA_MON_TAM)
+
+    snapshot_truoc: dict[str, Any] = {}
+    with TestClient(app) as client:
+        try:
+            # --- Bước 1: Snapshot tổng quan & tạo môn tạm ---
+            res_tq = client.get("/api/tong-quan")
+            assert res_tq.status_code == 200, f"GET /api/tong-quan lỗi: {res_tq.text}"
+            snapshot_truoc = res_tq.json()
+
+            res_mon = client.post(
+                "/api/mon-hoc",
+                json={
+                    "ma_mon_hoc": MA_MON_TAM,
+                    "ten_mon_hoc": "Học phần kiểm thử Smoke E2E",
+                    "mo_ta": "Dữ liệu tạm phục vụ kiểm thử tự động",
+                },
+            )
+            assert res_mon.status_code == 201, f"Tạo môn tạm lỗi: {res_mon.text}"
+            _in_buoc(1, f"Chụp snapshot {snapshot_truoc} & tạo môn tạm {MA_MON_TAM}")
+
+            # --- Bước 2: Nạp đủ 6 dạng câu hỏi (6 đơn vị gốc, 9 câu/ý lá) ---
+            noi_dung_cha_nhieu_y = "Bài toán quản lý ký túc xá sinh viên."
+            noi_dung_y1_bloom1 = (
+                "Nêu định nghĩa khóa chính và khóa ngoại trong mô hình dữ liệu quan hệ "
+                "và giải thích vai trò toàn vẹn tham chiếu giữa các bảng."
+            )
+            noi_dung_cha_mcq = (
+                "Ngữ liệu mạng máy tính: Một gói tin IPv4 đi qua bộ định tuyến có bảng "
+                "định tuyến tĩnh gồm 4 tuyến đường mạng con khác nhau."
+            )
+            noi_dung_cha_chum = (
+                "Cho hệ điều hành đa nhiệm sử dụng bộ lập lịch CPU theo cơ chế phân thời "
+                "lượng tử Round Robin với quantum q = 4 ms cho tập tiến trình độc lập."
+            )
+
+            ds_payload: list[dict[str, Any]] = [
+                # 1. MCQ đơn chứa ký tự ≤
+                {
+                    "ma_mon_hoc": MA_MON_TAM,
+                    "chuong": 1,
+                    "bloom": 2,
+                    "clo": "CLO1",
+                    "loai_cau": "MCQ",
+                    "noi_dung": (
+                        "Với thuật toán tìm kiếm nhị phân trên mảng đã sắp xếp n phần tử, "
+                        "số phép so sánh thỏa mãn bất đẳng thức k ≤ log2(n) + 1 đúng trong trường hợp nào?"
+                    ),
+                    "lua_chon": {
+                        "A": "Mọi trường hợp xấu nhất",
+                        "B": "Chỉ khi mảng rỗng",
+                        "C": "Chỉ khi phần tử nằm ở vị trí đầu tiên",
+                        "D": "Chỉ khi mảng giảm dần ngẫu nhiên",
+                    },
+                    "dap_an": "A",
+                },
+                # 2. MCQ nhiều dòng Type K chứa ký tự ∧
+                {
+                    "ma_mon_hoc": MA_MON_TAM,
+                    "chuong": 1,
+                    "bloom": 3,
+                    "clo": "CLO2",
+                    "loai_cau": "MCQ",
+                    "noi_dung": (
+                        "Xét các phát biểu logic mệnh đề sau:\n"
+                        "(1) Phép hội P ∧ Q chỉ nhận giá trị đúng khi cả P và Q cùng đúng.\n"
+                        "(2) Biểu thức P ∧ ¬P luôn là hằng sai với mọi chân trị của P.\n"
+                        "Những phát biểu nào đúng?"
+                    ),
+                    "lua_chon": {
+                        "A": "Chỉ (1)",
+                        "B": "Chỉ (2)",
+                        "C": "Cả (1) và (2)",
+                        "D": "Không có phát biểu nào",
+                    },
+                    "dap_an": "C",
+                },
+                # 3. ESSAY đơn chứa ký tự %
+                {
+                    "ma_mon_hoc": MA_MON_TAM,
+                    "chuong": 2,
+                    "bloom": 2,
+                    "clo": "CLO1",
+                    "loai_cau": "ESSAY",
+                    "noi_dung": (
+                        "Trình bày nguyên lý hàm băm chia lấy dư h(k) = k % m trong bảng băm "
+                        "và giải thích lý do thường chọn m là số nguyên tố."
+                    ),
+                    "dap_an": (
+                        "Phép k % m ánh xạ khóa vào miền [0, m-1]; chọn m nguyên tố giúp "
+                        "phân bố khóa đều và giảm tỷ lệ đụng độ."
+                    ),
+                },
+                # 4. GROUP_MCQ 2 câu
+                {
+                    "ma_mon_hoc": MA_MON_TAM,
+                    "chuong": 2,
+                    "bloom": 2,
+                    "clo": "CLO2",
+                    "loai_cau": "GROUP_MCQ",
+                    "noi_dung": noi_dung_cha_mcq,
+                    "cac_y_con": [
+                        {
+                            "thu_tu_y": 1,
+                            "bloom": 2,
+                            "clo": "CLO2",
+                            "noi_dung": (
+                                "Bộ định tuyến áp dụng nguyên tắc nào để chọn tuyến phù hợp nhất "
+                                "cho địa chỉ đích IPv4?"
+                            ),
+                            "lua_chon": {
+                                "A": "Khớp tiền tố dài nhất (Longest Prefix Match)",
+                                "B": "Cổng TCP nhỏ nhất",
+                                "C": "Địa chỉ MAC lớn nhất",
+                                "D": "Tên miền DNS ngắn nhất",
+                            },
+                            "dap_an": "A",
+                        },
+                        {
+                            "thu_tu_y": 2,
+                            "bloom": 3,
+                            "clo": "CLO2",
+                            "noi_dung": (
+                                "Trường TTL trong tiêu đề gói tin IPv4 thay đổi ra sao sau mỗi "
+                                "chặng chuyển tiếp qua bộ định tuyến?"
+                            ),
+                            "lua_chon": {
+                                "A": "Tăng thêm 1 đơn vị",
+                                "B": "Giảm đi 1 đơn vị",
+                                "C": "Nhân đôi giá trị hiện tại",
+                                "D": "Giữ nguyên không thay đổi",
+                            },
+                            "dap_an": "B",
+                        },
+                    ],
+                },
+                # 5. GROUP_ESSAY nhiều ý (2 ý, có 1 ý Bloom 1)
+                {
+                    "ma_mon_hoc": MA_MON_TAM,
+                    "chuong": 3,
+                    "bloom": 2,
+                    "clo": "CLO3",
+                    "loai_cau": "GROUP_ESSAY",
+                    "kieu_hien_thi": "nhieu_y",
+                    "noi_dung": noi_dung_cha_nhieu_y,
+                    "cac_y_con": [
+                        {
+                            "thu_tu_y": 1,
+                            "bloom": 1,
+                            "clo": "CLO3",
+                            "trong_so": 1.0,
+                            "noi_dung": noi_dung_y1_bloom1,
+                            "dap_an": (
+                                "Khóa chính định danh duy nhất mỗi bộ; khóa ngoại tham chiếu "
+                                "khóa chính bảng khác để đảm bảo toàn vẹn tham chiếu."
+                            ),
+                        },
+                        {
+                            "thu_tu_y": 2,
+                            "bloom": 3,
+                            "clo": "CLO3",
+                            "trong_so": 2.0,
+                            "noi_dung": (
+                                "Viết câu lệnh SQL thống kê số lượng sinh viên đang ở trong từng "
+                                "phòng có sức chứa lớn hơn 4."
+                            ),
+                            "dap_an": (
+                                "Dùng GROUP BY MaPhong kết hợp COUNT(MaSV) và lọc phòng có SucChua > 4."
+                            ),
+                        },
+                    ],
+                },
+                # 6. GROUP_ESSAY chùm (2 câu)
+                {
+                    "ma_mon_hoc": MA_MON_TAM,
+                    "chuong": 4,
+                    "bloom": 4,
+                    "clo": "CLO4",
+                    "loai_cau": "GROUP_ESSAY",
+                    "kieu_hien_thi": "chum",
+                    "noi_dung": noi_dung_cha_chum,
+                    "cac_y_con": [
+                        {
+                            "thu_tu_y": 1,
+                            "bloom": 3,
+                            "clo": "CLO4",
+                            "trong_so": 1.5,
+                            "noi_dung": (
+                                "Vẽ biểu đồ Gantt mô phỏng thứ tự cấp phát CPU cho tập tiến trình "
+                                "và tính thời gian chờ trung bình."
+                            ),
+                            "dap_an": (
+                                "Xoay vòng lát cắt 4 ms theo hàng đợi sẵn sàng rồi tính trung bình "
+                                "thời gian chờ của các tiến trình."
+                            ),
+                        },
+                        {
+                            "thu_tu_y": 2,
+                            "bloom": 4,
+                            "clo": "CLO4",
+                            "trong_so": 1.5,
+                            "noi_dung": (
+                                "Phân tích tác động tới chi phí chuyển ngữ cảnh (context switch) "
+                                "khi giảm giá trị lượng tử q xuống quá nhỏ."
+                            ),
+                            "dap_an": (
+                                "Khi q quá nhỏ, số lần chuyển ngữ cảnh tăng mạnh làm tăng chi phí "
+                                "hệ thống và giảm thông lượng hữu ích của CPU."
+                            ),
+                        },
+                    ],
+                },
+            ]
+
+            for idx, payload in enumerate(ds_payload, start=1):
+                res_add = client.post("/api/cau-hoi", json=payload)
+                assert res_add.status_code == 201, f"Nạp đơn vị #{idx} lỗi: {res_add.text}"
+            _in_buoc(2, "Nạp thành công 6 dạng câu hỏi (6 đơn vị gốc, 9 câu/ý lá)")
+
+            # --- Bước 3: GET /api/cau-hoi phân trang, lọc Bloom 1, lọc ≤, ∧, % ---
+            res_page = client.get(
+                "/api/cau-hoi",
+                params={"ma_mon_hoc": MA_MON_TAM, "kich_thuoc_trang": 2, "trang": 1},
+            )
+            assert res_page.status_code == 200, res_page.text
+            data_page = res_page.json()
+            assert data_page["tong_don_vi"] == 6, data_page
+            assert data_page["tong_cau_hoi"] == 9, data_page
+            assert data_page["tong_trang"] == 3, data_page
+            assert len(data_page["danh_sach"]) == 2, data_page
+
+            res_b1 = client.get(
+                "/api/cau-hoi",
+                params={"ma_mon_hoc": MA_MON_TAM, "bloom": 1},
+            )
+            assert res_b1.status_code == 200, res_b1.text
+            data_b1 = res_b1.json()
+            assert data_b1["tong_don_vi"] == 1, data_b1
+            assert any(
+                y["ma_muc_do"] == 1 for y in data_b1["danh_sach"][0]["cac_y_con"]
+            ), data_b1
+
+            for ky_hieu in ("≤", "∧", "%"):
+                res_kw = client.get(
+                    "/api/cau-hoi",
+                    params={"ma_mon_hoc": MA_MON_TAM, "tu_khoa": ky_hieu},
+                )
+                assert res_kw.status_code == 200, res_kw.text
+                data_kw = res_kw.json()
+                assert data_kw["tong_don_vi"] == 1, (
+                    f"Lọc tu_khoa='{ky_hieu}' kỳ vọng 1 đơn vị, nhận {data_kw['tong_don_vi']}"
+                )
+            _in_buoc(3, "Kiểm chứng phân trang (6/9/3), lọc bloom=1 và lọc ký tự đặc biệt ≤, ∧, %")
+
+            # --- Bước 4: POST /api/cau-hoi/kiem-tra-trung (cùng Cha -> TRUNG, khác Cha -> NGHI_TRUNG) ---
+            res_sts_same = client.post(
+                "/api/cau-hoi/kiem-tra-trung",
+                json={
+                    "ma_mon_hoc": MA_MON_TAM,
+                    "noi_dung": noi_dung_y1_bloom1,
+                    "noi_dung_cha": noi_dung_cha_nhieu_y,
+                    "ghi_log": True,
+                },
+            )
+            assert res_sts_same.status_code == 200, res_sts_same.text
+            sts_same = res_sts_same.json()
+            assert sts_same["ket_luan"] == "TRUNG", sts_same
+
+            res_sts_diff = client.post(
+                "/api/cau-hoi/kiem-tra-trung",
+                json={
+                    "ma_mon_hoc": MA_MON_TAM,
+                    "noi_dung": noi_dung_y1_bloom1,
+                    "noi_dung_cha": "Hệ thống thương mại điện tử bán vé máy bay trực tuyến.",
+                    "ghi_log": True,
+                },
+            )
+            assert res_sts_diff.status_code == 200, res_sts_diff.text
+            sts_diff = res_sts_diff.json()
+            assert sts_diff["ket_luan"] == "NGHI_TRUNG", sts_diff
+            assert sts_diff["ung_vien"] and any(
+                "đề dẫn" in ly_do.lower() or "ngữ cảnh" in ly_do.lower()
+                for ly_do in sts_diff["ung_vien"][0].get("ly_do_bay", [])
+            ), sts_diff
+            _in_buoc(
+                4,
+                "Kiểm chứng STS: cùng Cha -> TRUNG; khác Cha cùng lời hỏi -> hạ NGHI_TRUNG bởi canh_bao_ngu_canh_cha",
+            )
+
+            # --- Bước 5: POST /api/tim-kiem (trả ngữ cảnh Cha-Con, không lọt dòng Cha) ---
+            res_str = client.post(
+                "/api/tim-kiem",
+                json={
+                    "ma_mon_hoc": MA_MON_TAM,
+                    "noi_dung": "định nghĩa khóa chính và khóa ngoại toàn vẹn tham chiếu",
+                    "top_k": 10,
+                },
+            )
+            assert res_str.status_code == 200, res_str.text
+            str_data = res_str.json()
+            ket_qua_str = str_data["ket_qua"]
+            assert len(ket_qua_str) > 0, str_data
+            top_str = ket_qua_str[0]
+            assert top_str["ma_cau_cha"] is not None, top_str
+            assert top_str["noi_dung_cha"] == noi_dung_cha_nhieu_y, top_str
+            assert top_str["thu_tu_y"] == 1, top_str
+
+            cac_noi_dung_cha = {noi_dung_cha_mcq, noi_dung_cha_nhieu_y, noi_dung_cha_chum}
+            cac_id_cha = {item["ma_cau_cha"] for item in ket_qua_str if item["ma_cau_cha"]}
+            for item in ket_qua_str:
+                assert item["ma_cau_hoi"] not in cac_id_cha, f"Lọt dòng Cha: {item}"
+                assert item["noi_dung"] not in cac_noi_dung_cha, f"Lọt đề dẫn Cha: {item}"
+            _in_buoc(5, "Kiểm chứng STR: trả đủ ngữ cảnh Cha-Con và không lọt dòng đề dẫn Cha")
+
+            # --- Bước 6: Sinh thử, lưu đề và lấy chi tiết đề ---
+            res_gen = client.post(
+                "/api/de-thi/sinh-thu",
+                json={
+                    "ma_mon_hoc": MA_MON_TAM,
+                    "tieu_de": "Đề kiểm tra Smoke E2E",
+                    "tong_so_cau": 9,
+                    "so_ma_de": 2,
+                    "seed": 2026,
+                },
+            )
+            assert res_gen.status_code == 200, res_gen.text
+            gen_data = res_gen.json()
+            assert gen_data["kha_thi"] is True, gen_data
+            assert len(gen_data["de_goc"]) == 9, gen_data
+            assert len(gen_data["cac_ma_de"]) == 2, gen_data
+
+            chi_tiet_luu = [
+                {
+                    "ma_cau_hoi": c["ma_cau_hoi"],
+                    "thu_tu": c["thu_tu"],
+                    "diem": c["diem"],
+                }
+                for c in gen_data["de_goc"]
+            ]
+            res_save = client.post(
+                "/api/de-thi",
+                json={
+                    "ma_de_thi": MA_DE_TAM,
+                    "ma_mon_hoc": MA_MON_TAM,
+                    "tieu_de": "Đề kiểm tra Smoke E2E",
+                    "thoi_gian_lam_bai": 60,
+                    "chi_tiet": chi_tiet_luu,
+                },
+            )
+            assert res_save.status_code == 201, res_save.text
+
+            res_detail = client.get(f"/api/de-thi/{MA_DE_TAM}")
+            assert res_detail.status_code == 200, res_detail.text
+            detail_data = res_detail.json()
+            assert len(detail_data["cac_cau"]) == 9, detail_data
+            _in_buoc(6, f"Sinh thử (9 câu, 2 mã đề, seed=2026), lưu & đọc chi tiết đề {MA_DE_TAM}")
+
+            # --- Bước 7: Xuất de, dap_an, zip & kiểm chứng bằng python-docx ---
+            res_de = client.get(f"/api/de-thi/{MA_DE_TAM}/xuat", params={"loai": "de"})
+            assert res_de.status_code == 200, res_de.text
+            _, text_de = _trich_toan_van_docx(res_de.content)
+            assert "PHẦN I. TRẮC NGHIỆM" in text_de, text_de
+            assert "PHẦN II. TỰ LUẬN" in text_de, text_de
+            assert text_de.count("Dùng ngữ liệu sau cho các câu") == 2, text_de
+            assert re.search(r"a\)\s*\(", text_de), text_de
+            assert re.search(r"b\)\s*\(", text_de), text_de
+
+            res_da = client.get(f"/api/de-thi/{MA_DE_TAM}/xuat", params={"loai": "dap_an"})
+            assert res_da.status_code == 200, res_da.text
+            doc_da, text_da = _trich_toan_van_docx(res_da.content)
+            # Bảng 0: tiêu đề UNETI, Bảng 1: bảng đáp án MCQ
+            assert len(doc_da.tables) >= 2, "Thiếu bảng đáp án trắc nghiệm"
+            bang_mcq = doc_da.tables[1]
+            stt_mcq_da = [
+                int(row.cells[col].text.strip())
+                for row in bang_mcq.rows[1:]
+                for col in range(0, len(row.cells), 2)
+                if row.cells[col].text.strip()
+            ]
+            stt_essay_da = [int(m) for m in re.findall(r"Câu\s+(\d+)\s*\(", text_da)]
+            stt_de = [int(m) for m in re.findall(r"Câu\s+(\d+)\s*\(", text_de)]
+            assert stt_de == stt_mcq_da + stt_essay_da, (
+                f"Lệch số thứ tự câu giữa Đề ({stt_de}) và Đáp án ({stt_mcq_da} + {stt_essay_da})"
+            )
+
+            res_zip = client.get(
+                f"/api/de-thi/{MA_DE_TAM}/xuat",
+                params={"loai": "zip", "so_ma_de": 2},
+            )
+            assert res_zip.status_code == 200, res_zip.text
+            with zipfile.ZipFile(io.BytesIO(res_zip.content)) as zf:
+                ds_ten = zf.namelist()
+                assert len(ds_ten) == 4, ds_ten
+                for ten in ds_ten:
+                    assert ten.endswith(".docx"), ten
+                    Document(io.BytesIO(zf.read(ten)))
+            _in_buoc(
+                7,
+                f"Xuất de/dap_an/zip hợp lệ (khớp {len(stt_de)} số câu Đề–Đáp án, 2 ngữ liệu chùm, nhóm a/b, 4 file trong ZIP)",
+            )
+
+            # --- Bước 8: Xóa đề thi ---
+            res_del = client.delete(f"/api/de-thi/{MA_DE_TAM}")
+            assert res_del.status_code == 200, res_del.text
+        finally:
+            don_sach_mon_tam(MA_MON_TAM)
+
+        res_tq_sau = client.get("/api/tong-quan")
+        assert res_tq_sau.status_code == 200, res_tq_sau.text
+        snapshot_sau = res_tq_sau.json()
+        assert snapshot_sau == snapshot_truoc, (
+            f"Snapshot tổng quan không khớp sau khi dọn dẹp: trước={snapshot_truoc}, sau={snapshot_sau}"
+        )
+        _in_buoc(8, f"Xóa đề, dọn sạch {MA_MON_TAM} và đối chiếu snapshot khớp 100%: {snapshot_sau}")
+
+
+if __name__ == "__main__":
+    _chay_kich_ban()
+    print("HOAN TAT SMOKE E2E: 8/8 BUOC PASS 100%.")

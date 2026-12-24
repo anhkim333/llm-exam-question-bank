@@ -240,8 +240,15 @@ def test_routes_m3_schemas_luu_404_va_xuat(monkeypatch: pytest.MonkeyPatch) -> N
     with zipfile.ZipFile(io.BytesIO(res_zip.body)) as zf:
         assert len(zf.namelist()) == 4
 
+    from pydantic import ValidationError
+
+    with pytest.raises(ValidationError):
+        XuatDeTruocRequest(loai="de", cac_cau=[])
+
     with pytest.raises(HTTPException) as exc_400:
-        routes_m3.xuat_de_xem_truoc(XuatDeTruocRequest(loai="de", cac_cau=[]))
+        routes_m3.xuat_de_xem_truoc(
+            XuatDeTruocRequest(loai="zip", cac_cau=[{"noi_dung": "x"}], cac_ma_de=[])
+        )
     assert exc_400.value.status_code == 400
 
 
@@ -1686,6 +1693,57 @@ def test_db_va_xuat_word_uneti_phan_biet_tu_luan_nhieu_y_va_tu_luan_chum() -> No
     assert "b) (1.5 điểm): HD b O(n log n)." in text_da
     assert "Câu 3 (2.5 điểm): HD Câu 3NF." in text_da
     assert "Câu 4 (2.5 điểm): HD Câu SQL quá hạn." in text_da
+
+
+def test_xuat_docx_gom_y_con_cung_cha_khi_xen_ke_va_lech_thu_tu() -> None:
+    cac_cau_lech = [
+        {
+            "thu_tu": 1,
+            "ma_cau_hoi": 502,
+            "loai_cau": "ESSAY",
+            "noi_dung": "Đánh giá độ phức tạp.",
+            "dap_an_dung": "O(n log n).",
+            "diem": 2.0,
+            "ma_cau_cha": 500,
+            "thu_tu_y": 2,
+            "noi_dung_cha": "Cho mảng A = [5, 2, 9]. Thực hiện:",
+            "loai_nhom": "GROUP_ESSAY",
+        },
+        {
+            "thu_tu": 2,
+            "ma_cau_hoi": 600,
+            "loai_cau": "ESSAY",
+            "noi_dung": "Phân biệt ngăn xếp và hàng đợi.",
+            "dap_an_dung": "LIFO và FIFO.",
+            "diem": 6.0,
+            "ma_cau_cha": "khong_hop_le",
+        },
+        {
+            "thu_tu": 3,
+            "ma_cau_hoi": 501,
+            "loai_cau": "ESSAY",
+            "noi_dung": "Mô phỏng QuickSort.",
+            "dap_an_dung": "Chọn chốt và phân hoạch.",
+            "diem": 2.0,
+            "ma_cau_cha": "500",
+            "thu_tu_y": 1,
+            "noi_dung_cha": "Cho mảng A = [5, 2, 9]. Thực hiện:",
+            "loai_nhom": "GROUP_ESSAY",
+        },
+    ]
+
+    de_bytes = exam_export.xuat_de_thi_docx(
+        cac_cau_lech, tieu_de="Đề gom nhóm lệch", ma_mon_hoc="DSA", ma_de="102"
+    )
+    text_de = "\n".join(p.text for p in Document(io.BytesIO(de_bytes)).paragraphs)
+    assert text_de.count("Cho mảng A = [5, 2, 9]. Thực hiện:") == 1
+    assert "Câu 1 (4 điểm): Cho mảng A = [5, 2, 9]. Thực hiện:" in text_de
+    assert "a) (2 điểm) Mô phỏng QuickSort." in text_de
+    assert "b) (2 điểm) Đánh giá độ phức tạp." in text_de
+    assert "Câu 2 (6 điểm): Phân biệt ngăn xếp và hàng đợi." in text_de
+    assert text_de.index("a) (2 điểm) Mô phỏng QuickSort.") < text_de.index(
+        "b) (2 điểm) Đánh giá độ phức tạp."
+    )
 
 
 

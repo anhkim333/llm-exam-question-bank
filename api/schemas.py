@@ -267,5 +267,5 @@ class XuatDeTruocRequest(BaseModel):
         default="TRƯỜNG ĐẠI HỌC KINH TẾ - KỸ THUẬT CÔNG NGHIỆP", max_length=150
     )
     ten_khoa: str = Field(default="KHOA CÔNG NGHỆ THÔNG TIN", max_length=150)
-    cac_cau: list[dict[str, Any]] = Field(default_factory=list)
+    cac_cau: list[dict[str, Any]] = Field(..., min_length=1)
     cac_ma_de: list[dict[str, Any]] = Field(default_factory=list)
