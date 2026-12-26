@@ -140,20 +140,32 @@ def sinh_de_tu_dong(
     )
     do_thi_xung_dot = xay_do_thi_xung_dot(cac_cap_xung_dot)
 
-    cac_cau_chon = giai_chon_cau(ung_vien, do_thi_xung_dot, ma_tran, seed_chay)
+    trang_thai_giai: dict[str, bool] = {}
+    cac_cau_chon = giai_chon_cau(
+        ung_vien,
+        do_thi_xung_dot,
+        ma_tran,
+        seed_chay,
+        trang_thai_dung=trang_thai_giai,
+    )
     if cac_cau_chon is None:
+        if trang_thai_giai.get("het_ngan_sach"):
+            thong_diep = (
+                "Hết thời gian/ngân sách tìm kiếm tổ hợp câu hỏi cho ma trận hiện tại. "
+                "Hãy thử bấm sinh lại hoặc giảm bớt số ràng buộc Chương/CLO/Bloom."
+            )
+        else:
+            thong_diep = (
+                "Không tìm được tổ hợp câu hỏi thỏa đồng thời ma trận và ràng buộc tránh trùng ý "
+                f"(có {len(cac_cap_xung_dot)} cặp vượt ngưỡng {ma_tran.nguong_tuong_dong_toi_da:.2f}). "
+                "Hãy thử nới ngưỡng tương đồng, giảm số đề loại trừ hoặc nới khoảng Chương/CLO."
+            )
         return _ket_qua_that_bai(
             ma_tran,
             seed=seed_chay,
             so_ung_vien=len(ung_vien),
             so_cap_xung_dot=len(cac_cap_xung_dot),
-            loi_kha_thi=[
-                (
-                    "Không tìm được tổ hợp câu hỏi thỏa đồng thời ma trận và ràng buộc tránh trùng ý "
-                    f"(có {len(cac_cap_xung_dot)} cặp vượt ngưỡng {ma_tran.nguong_tuong_dong_toi_da:.2f}). "
-                    "Hãy thử nới ngưỡng tương đồng, giảm số đề loại trừ hoặc nới khoảng Chương/CLO."
-                )
-            ],
+            loi_kha_thi=[thong_diep],
         )
 
     de_goc = chuyen_sang_cau_trong_de(

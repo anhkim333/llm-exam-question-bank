@@ -17,16 +17,16 @@
 
 ```mermaid
 flowchart LR
-    FE["frontend/<br/>HTML · CSS · JS"] -->|HTTP / JSON| API["api/<br/>FastAPI (16 API)"]
+    FE["frontend/<br/>HTML · CSS · JS"] -->|HTTP / JSON| API["api/<br/>FastAPI (19 API)"]
     API --> CORE["core/<br/>Nghiệp vụ & AI"]
     CORE -->|SQL| DB[("PostgreSQL<br/>+ pgvector")]
 ```
 
 | Tầng | Thư mục | Trách nhiệm |
 | --- | --- | --- |
-| Giao diện | [`frontend/`](../frontend/) | Giao diện tối giản, cỡ chữ 15px, tách gọn 4 module JS (`js/api.js`, `js/m1.js`, `js/m2.js`, `js/m3.js`) phục vụ đủ cả 3 chức năng; gọi API tại `http://127.0.0.1:8000` |
+| Giao diện | [`frontend/`](../frontend/) | Giao diện tối giản, cỡ chữ 15px, tách gọn 6 module JS (`js/api.js`, `js/m1.js`, `js/m2.js`, `js/m3.js`, `js/archive_questions.js`, `js/archive_exams.js`) phục vụ 3 module AI (có Real-time Auto-STS chạy ngầm, bảng ký tự `∑`, hiển thị tương đồng `%`) và tab **Kho lưu trữ** (`Kho câu hỏi` hỗ trợ Sửa có re-embed, Xóa mềm an toàn & phát sự kiện đồng bộ chéo 4 tab + `Kho đề thi` hỗ trợ **Trộn xem trước** mã đề, xuất file & `Dùng lại ma trận`); gọi API tại `http://127.0.0.1:8000` |
 | Xử lý | [`api/`](../api/), [`core/`](../core/) | `api/` kiểm tra hợp đồng dữ liệu (Pydantic) và trả HTTP/file; `core/` chứa toàn bộ thuật toán nghiệp vụ |
-| Dữ liệu | [`database/`](../database/) | Lược đồ 7 bảng, 5 chỉ mục và dữ liệu 4 mức Bloom khởi tạo |
+| Dữ liệu | [`database/`](../database/) | Lược đồ 7 bảng, 5 chỉ mục, 4 mức Bloom và 2 học phần cơ sở (`DSA`, `CSDL`) khởi tạo |
 
 Lý do tách `api/` khỏi `core/`: toàn bộ thuật toán lõi chạy và kiểm thử trực tiếp được mà không cần khởi động máy chủ HTTP hay PostgreSQL.
 
@@ -50,7 +50,9 @@ flowchart LR
     K -->|Không| M[Giữ TRUNG]
 ```
 
-Hai ngưỡng `0.85` và `0.65` là giá trị mặc định trong `sts.py`. Với ý con của câu hỏi nhiều ý (`ma_cau_cha IS NOT NULL`), hệ thống ghép ngữ cảnh `[Nội dung Cha] + "\n" + [Nội dung Con]` lúc tính mã băm và mã hóa vector (vẫn lưu nguyên văn riêng từng dòng trong CSDL). Cosine không phải xác suất trùng; trường `phan_tram_tuong_dong` chỉ là giá trị cosine nhân 100 để tiện hiển thị.
+Hai ngưỡng `0.85` và `0.65` là giá trị mặc định trong `sts.py`. Với ý con của câu hỏi nhiều ý (`ma_cau_cha IS NOT NULL`), hệ thống ghép ngữ cảnh 1 dòng đặt câu con lên trước `[Nội dung Con] | [Nội dung Cha]` lúc tính mã băm và mã hóa vector (để không bị cắt câu con khi đề dẫn dài, đồng thời vẫn lưu nguyên văn có bảo toàn `\n` ở CSDL). Khi kiểm tra trùng, hệ thống bỏ qua anh em cùng `ma_cau_cha_bo_qua`, chấm lại trên riêng phần nội dung Con nếu trùng nguyên văn đề dẫn Cha, và áp hậu kiểm `canh_bao_ngu_canh_cha` để phân biệt 2 câu con giống lời hỏi nhưng khác đề dẫn Cha.
+
+Trên giao diện Web M1, ngoài nút kiểm tra thủ công (`ghi_log=true`), hệ thống tích hợp **Real-time Auto-STS** chạy ngầm (`ghi_log=false`, debounce `1,2` giây khi nhập từ `20` ký tự trở lên hoặc quét ngay khi rời ô `blur`, tự hủy request cũ qua `AbortController` và gắn badge trạng thái trực tiếp trên từng thẻ ý con). Cosine không phải xác suất trùng; giao diện M1 và M2 hiển thị thống nhất theo thang phần trăm `XX.X%` (`>= 85.0%` Trùng, `65.0% – 85.0%` Nghi trùng, `< 65.0%` Mới) kèm tooltip `Cosine 0.xxxx` khi rê chuột.
 
 Ví dụ yêu cầu gửi tới `POST /api/cau-hoi/kiem-tra-trung` (mặc định `top_k=10`, `ghi_log=true`):
 
@@ -68,7 +70,7 @@ Kết quả gồm `ket_luan`, `trung_hash`, `thuat_toan`, `diem_cao_nhat`, `ung_
 
 ### 2.2. Tìm kiếm liên quan (STR)
 
-Hệ thống lấy ít nhất `max(50, 5 × top_k)` ứng viên gần nhất theo cosine (áp lọc cứng Học phần, Chương, Loại câu), sau đó xếp hạng tinh:
+Hệ thống lấy ít nhất `max(100, 5 × top_k)` ứng viên gần nhất theo cosine (áp lọc cứng Học phần, Chương, Loại câu), sau đó xếp hạng tinh:
 
 ```text
 Score = 0.70 × Sim_STS + 0.15 × Match_Bloom + 0.15 × Match_CLO
@@ -148,11 +150,12 @@ Lưu ý: khóa của `rang_buoc_chuong` là `ma_chuong` trong CSDL (lấy từ `
 
 | Hàm | Nhiệm vụ |
 | --- | --- |
-| `clean_question` | Chuẩn hóa Unicode NFC, đổi dấu Word, gộp khoảng trắng, gỡ tiền tố `Câu 1:`; trả `clean_text` và `content_hash` |
-| `tao_ma_bam` | Sinh SHA-256; câu MCQ ghép thêm nội dung đáp án đúng để không chặn oan câu cùng thân khác đáp án |
+| `clean_question` | Chuẩn hóa Unicode NFC, đổi dấu Word, bảo toàn xuống dòng `\n` trong nội dung lưu nhưng gộp 1 dòng khi băm, gỡ tiền tố `Câu 1:`; trả `clean_text` và `content_hash` |
+| `tao_ma_bam`, `tao_ma_bam_nhom`, `ghep_ngu_canh_cau_con` | Sinh SHA-256 cho câu đơn (ghép đáp án đúng với MCQ), khối nhóm Cha–Con và chuỗi ngữ cảnh `[Con] \| [Cha]` |
 | `o_thanh_chuoi` | Đổi ô Excel sang chuỗi, chuẩn hóa `1.0` thành `1` |
 | `bo_dau_thuong`, `chuan_hoa_khoa_cot` | Bỏ dấu tiếng Việt, chuyển thường để khớp tên cột linh hoạt |
-| `chuan_hoa_loai_cau`, `chuan_hoa_chuong` | Chuẩn hóa về `MCQ` / `ESSAY` và số/tên chương |
+| `chuan_hoa_loai_cau`, `chuan_hoa_kieu_hien_thi` | Chuẩn hóa về `MCQ`, `ESSAY`, `GROUP_MCQ`, `GROUP_ESSAY` (`TULUAN_CHUM`) và kiểu hiển thị `""` / `"chum"` |
+| `chuan_hoa_chuong`, `chuan_hoa_thu_tu_y`, `chuan_hoa_trong_so` | Chuẩn hóa số/tên chương, thứ tự ý con (`1, 2...` / `a, b...`) và trọng số điểm dương |
 | `chuan_hoa_bloom`, `chuan_hoa_clo`, `chuan_hoa_dap_an_mcq` | Chuẩn hóa về `1..4`, `CLO<n>`, `A..D` |
 
 #### [`embed.py`](../core/embed.py) — mã hóa vector
@@ -165,14 +168,14 @@ Lưu ý: khóa của `rang_buoc_chuong` là `ma_chuong` trong CSDL (lấy từ `
 
 Văn bản đã tách từ chỉ dùng khi mã hóa, không lưu vào CSDL. Cột `ten_model` đảm bảo không so lẫn vector của các mô hình khác nhau.
 
-core/embed.py đóng vai trò lớp bọc mã hóa vector, giúp thay mô hình embedding tập trung tại một điểm; lưu ý đồng bộ số chiều vector(768) ở CSDL nếu đổi sang mô hình khác chiều.
+`core/embed.py` đóng vai trò lớp bọc mã hóa vector, giúp thay mô hình embedding tập trung tại một điểm; lưu ý đồng bộ số chiều vector (`768`) ở CSDL nếu đổi sang mô hình khác chiều.
 
 #### [`db.py`](../core/db.py) — truy cập dữ liệu
 
 | Nhóm | Hàm |
 | --- | --- |
 | Kết nối | `get_connection` |
-| Nhập liệu | `find_by_hash`, `insert_question`, `find_or_create_chapter` |
+| Nhập liệu & Kho câu hỏi | `question_exists`, `find_by_hash`, `find_by_hash_excluding_ids`, `insert_question`, `insert_question_group`, `find_or_create_chapter`, `chapter_belongs_to_subject`, `list_questions`, `get_question_unit_for_edit`, `update_question_unit`, `soft_delete_question` |
 | Truy hồi AI | `search_top_k`, `search_str_candidates`, `insert_duplicate_log` |
 | Đề thi | `get_exam_candidates`, `get_conflict_pairs`, `get_max_pair_similarity`, `save_exam`, `list_exams`, `get_exam_detail`, `delete_exam` |
 | Danh mục | `get_overview`, `get_catalog`, `create_subject` |
@@ -184,16 +187,16 @@ Toàn bộ truy vấn dùng tham số hóa `%s` (chống SQL injection) và tín
 | File | Hàm | Nhiệm vụ |
 | --- | --- | --- |
 | [`reader.py`](../core/ingestion/reader.py) | `doc_file_client`, `doc_excel_upload`, `doc_word_upload` | Đọc `.xlsx`, `.docx` thành danh sách câu và danh sách lỗi định dạng |
-| [`import_data.py`](../core/ingestion/import_data.py) | `chuan_hoa_du_lieu_cau_hoi`, `luu_mot_cau`, `luu_nhieu_cau` | Chuẩn hóa bản ghi, lọc trùng mã băm theo học phần và nội bộ file, tự tạo chương, mã hóa lô vector và lưu DB |
+| [`import_data.py`](../core/ingestion/import_data.py) | `chuan_hoa_du_lieu_cau_hoi`, `luu_mot_cau`, `luu_nhieu_cau`, `cap_nhat_cau_hoi` | Chuẩn hóa bản ghi, lọc trùng mã băm theo học phần và nội bộ file, lưu nhóm Cha–Con nguyên tử, tự tạo chương, mã hóa lô vector, lưu DB và cập nhật câu đơn/nhóm kèm tự động re-hash & re-embed |
 
 ### 3.3. `sts_processing/` — kiểm tra trùng lặp
 
 | File | Thành phần | Nhiệm vụ |
 | --- | --- | --- |
 | [`sts.py`](../core/sts_processing/sts.py) | `kiem_tra_trung`, `phan_loai`, `kiem_tra_nguong`, `ap_hau_kiem`, `danh_gia_ung_vien`, `tao_phu_thuoc_that`; lớp `UngVien`, `KetQuaKiemTra`, `PhuThuoc` | Điều phối kiểm tra 2 tầng (Hash → Cosine Top-k) và áp hậu kiểm |
-| [`sts_rules.py`](../core/sts_processing/sts_rules.py) | `kiem_tra_bay`, `canh_bao_dap_an_mcq` | Bộ luật hậu kiểm bắt các cặp câu dễ dương tính giả ở Bi-Encoder |
+| [`sts_rules.py`](../core/sts_processing/sts_rules.py) | `kiem_tra_bay`, `canh_bao_dap_an_mcq`, `canh_bao_ngu_canh_cha` | Bộ luật hậu kiểm bắt các cặp câu dễ dương tính giả ở Bi-Encoder |
 
-Bốn nhóm luật hậu kiểm trong `sts_rules.py`:
+Năm nhóm luật hậu kiểm trong `sts_rules.py`:
 
 | Luật | Ví dụ cặp bị hạ xuống `NGHI_TRUNG` |
 | --- | --- |
@@ -201,6 +204,7 @@ Bốn nhóm luật hậu kiểm trong `sts_rules.py`:
 | Cặp thuật ngữ đối lập | `BFS`/`DFS`, `LIFO`/`FIFO`, `tăng dần`/`giảm dần`, `tiền`/`trung`/`hậu thứ tự` |
 | Sai khác số liệu | `"mảng 5 phần tử"` và `"mảng 10 phần tử"` |
 | Khác nội dung đáp án đúng MCQ | `O(1)` và `O(n)` |
+| Khác đề dẫn Cha (`canh_bao_ngu_canh_cha`) | Hai câu con giống lời hỏi (`"Tính độ phức tạp"`) nhưng thuộc hai đề dẫn Cha khác nhau |
 
 ### 3.4. `str_processing/` — tìm kiếm liên quan
 
@@ -214,7 +218,7 @@ Bốn nhóm luật hậu kiểm trong `sts_rules.py`:
 | [`solver.py`](../core/exam_generation/solver.py) | `kiem_tra_kha_thi`, `xay_do_thi_xung_dot`, `giai_chon_cau` | Pre-check khả thi, dựng đồ thị xung đột và giải Backtracking + MRV |
 | [`variants.py`](../core/exam_generation/variants.py) | `phan_bo_diem`, `chuyen_sang_cau_trong_de`, `co_the_dao_lua_chon`, `sinh_cac_ma_de`, `tong_hop_thong_ke` | Chia điểm tròn `10.00`, bảo vệ câu có *"Tất cả các phương án trên"*, đảo mã đề xác định theo `SHA-256(seed:ma_de)` |
 | [`question_gen.py`](../core/exam_generation/question_gen.py) | `sinh_de_tu_dong`, `tao_phu_thuoc_that` | Nối toàn bộ luồng sinh đề |
-| [`exam_export.py`](../core/exam_generation/exam_export.py) | `xuat_de_thi_docx`, `xuat_dap_an_docx`, `xuat_bo_de_zip` | Xuất file `.docx` (đề phát sinh viên tách riêng đáp án & hướng dẫn chấm) theo biểu mẫu hành chính **UNETI** (Bộ Công Thương, Trường ĐH Kinh tế - Kỹ thuật Công nghiệp, Khoa CNTT, tổng điểm từng phần, khung ký duyệt đề) và đóng gói `.zip` trong RAM |
+| [`exam_export.py`](../core/exam_generation/exam_export.py) | `xuat_de_thi_docx`, `xuat_dap_an_docx`, `xuat_bo_de_zip` | Xuất file `.docx` (đề phát sinh viên tách riêng đáp án & hướng dẫn chấm) theo biểu mẫu hành chính **UNETI** (Bộ Công Thương, Trường ĐH Kinh tế - Kỹ thuật Công nghiệp, Khoa CNTT, khung hộp ngữ liệu đóng viền cho câu chùm, gom khối đồng bộ `GROUP_MCQ` giữa đề và đáp án, **bảng đáp án trắc nghiệm dàn ngang** 10 câu/bảng tự động 2 hàng khi đồng điểm hoặc 3 hàng khi khác trọng số, khung ký duyệt đề) và đóng gói `.zip` trong RAM |
 
 ## 4. Cơ sở dữ liệu
 
@@ -249,13 +253,15 @@ flowchart LR
 | `idx_cau_hoi_vector` | HNSW trên `vector_noi_dung (vector_cosine_ops)` | Tìm láng giềng gần nhất theo cosine |
 | `idx_cau_hoi_cha` | `cau_hoi(ma_cau_cha) WHERE ma_cau_cha IS NOT NULL` | Truy vấn nhanh các ý con thuộc cùng câu hỏi nhiều ý |
 
-`loai_cau`, `clo`, `muc_do_van_dung`, `lua_chon` và `dap_an_dung` được lưu thống nhất trong cột `cau_hoi.dap_an` (`JSONB`):
+Metadata câu hỏi (`loai_cau`, `clo`, `muc_do_van_dung`, `lua_chon`, `dap_an_dung`, cùng các trường mở rộng `kieu_hien_thi` cho câu chùm và `trong_so` cho trọng số điểm) được lưu thống nhất trong cột `cau_hoi.dap_an` (`JSONB`):
 
 ```json
 {
   "loai_cau": "MCQ",
   "clo": "CLO1",
   "muc_do_van_dung": "",
+  "kieu_hien_thi": "",
+  "trong_so": null,
   "dap_an_dung": "B",
   "lua_chon": { "A": "FIFO", "B": "LIFO", "C": "Ngẫu nhiên", "D": "Ưu tiên" }
 }
@@ -263,7 +269,7 @@ flowchart LR
 
 ## 5. REST API
 
-Tổng cộng **16 endpoints** (chi tiết schema xem tại Swagger `/docs` hoặc [`api/schemas.py`](../api/schemas.py)):
+Tổng cộng **19 endpoints** (chi tiết schema xem tại Swagger `/docs` hoặc [`api/schemas.py`](../api/schemas.py)):
 
 | # | Phương thức | Đường dẫn | Chức năng | Tham số chính | Mã thành công |
 | --- | --- | --- | --- | --- | --- |
@@ -271,22 +277,25 @@ Tổng cộng **16 endpoints** (chi tiết schema xem tại Swagger `/docs` ho�
 | 2 | GET | `/api/tong-quan` | Tổng số câu hỏi, số học phần | | 200 |
 | 3 | GET | `/api/danh-muc` | Danh sách học phần, chương, Bloom | `ma_mon_hoc` | 200 |
 | 4 | POST | `/api/mon-hoc` | Thêm học phần mới | `ma_mon_hoc`, `ten_mon_hoc`, `mo_ta` | 201 |
-| 5 | POST | `/api/cau-hoi/kiem-tra-trung` | Kiểm tra trùng lặp STS | `noi_dung`, `ma_mon_hoc`, `top_k` (=10), `ghi_log` (=true), `dap_an_dung_noi_dung` | 200 |
-| 6 | POST | `/api/cau-hoi` | Lưu một câu hỏi | `ma_mon_hoc`, `noi_dung`, `chuong`, `bloom`, `loai_cau`, `lua_chon`, `dap_an` | 201 *(kèm `TRUNG_HASH` nếu đã tồn tại)* |
-| 7 | POST | `/api/cau-hoi/import/xem-truoc` | Đọc file & quét trùng STS | multipart: `file`, `ma_mon_hoc`, `kiem_tra_sts` | 200 |
-| 8 | POST | `/api/cau-hoi/import/luu` | Lưu danh sách câu đã duyệt | `ma_mon_hoc`, `danh_sach`, `chuong_mac_dinh`, `bloom_mac_dinh`, `clo_mac_dinh` | 200 |
-| 9 | POST | `/api/tim-kiem` | Tìm kiếm liên quan STR | `noi_dung`, `ma_mon_hoc`, `top_k`, `ma_chuong`, `bloom`, `clo`, `loai_cau` | 200 |
-| 10 | POST | `/api/de-thi/sinh-thu` | Sinh đề xem trước (không lưu) | ma trận đề ở mục 2.3 | 200 |
-| 11 | POST | `/api/de-thi` | Chốt lưu đề thi | `tieu_de`, `ma_mon_hoc`, `chi_tiet` | 201 |
-| 12 | GET | `/api/de-thi` | Danh sách đề đã lưu | `ma_mon_hoc`, `limit` | 200 |
-| 13 | GET | `/api/de-thi/{ma_de_thi}` | Xem chi tiết đề đã lưu | | 200 |
-| 14 | DELETE | `/api/de-thi/{ma_de_thi}` | Xóa đề đã lưu | | 200 |
-| 15 | GET | `/api/de-thi/{ma_de_thi}/xuat` | Xuất `.docx` / `.zip` từ đề đã lưu | `loai` (`de`/`dap_an`/`zip`), `so_ma_de`, `ma_de`, `ten_truong`, `ten_khoa` | 200 |
-| 16 | POST | `/api/de-thi/xuat-truoc` | Xuất `.docx` / `.zip` từ đề xem trước | `loai`, `cac_cau` hoặc `cac_ma_de` | 200 |
+| 5 | GET | `/api/cau-hoi` | Duyệt kho câu hỏi theo trang đơn vị gốc (kèm `so_de_dang_dung`) | `ma_mon_hoc`, `chuong`, `bloom`, `loai_cau`, `tu_khoa`, `trang`, `kich_thuoc_trang` | 200 |
+| 6 | POST | `/api/cau-hoi/kiem-tra-trung` | Kiểm tra trùng lặp STS | `noi_dung`, `ma_mon_hoc`, `noi_dung_cha`, `ma_cau_cha_bo_qua`, `top_k` (=10), `ghi_log` (=true), `dap_an_dung_noi_dung` | 200 |
+| 7 | POST | `/api/cau-hoi` | Lưu một câu hỏi (đơn hoặc nhóm Cha–Con trong 1 transaction) | `ma_mon_hoc`, `noi_dung`, `chuong`, `bloom`, `loai_cau`, `kieu_hien_thi`, `lua_chon`, `dap_an`, `cac_y_con` | 201 *(kèm `TRUNG_HASH` nếu đã tồn tại)* |
+| 8 | PUT | `/api/cau-hoi/{ma_cau_hoi}` | Sửa an toàn câu đơn / khối nhóm (giữ loại câu & số ý con, tự re-hash & re-embed) | `noi_dung`, `ma_chuong`, `bloom`, `clo`, `trong_so`, `lua_chon`, `dap_an`, `cac_y_con` | 200 |
+| 9 | DELETE | `/api/cau-hoi/{ma_cau_hoi}` | Xóa mềm câu đơn hoặc cả khối nhóm Cha–Con (giữ nguyên đề đã lưu) | | 200 |
+| 10 | POST | `/api/cau-hoi/import/xem-truoc` | Đọc file & quét trùng STS | multipart: `file`, `ma_mon_hoc`, `kiem_tra_sts` | 200 |
+| 11 | POST | `/api/cau-hoi/import/luu` | Lưu danh sách câu đã duyệt | `ma_mon_hoc`, `danh_sach`, `chuong_mac_dinh`, `bloom_mac_dinh`, `clo_mac_dinh` | 200 |
+| 12 | POST | `/api/tim-kiem` | Tìm kiếm liên quan STR | `noi_dung`, `ma_mon_hoc`, `top_k`, `ma_chuong`, `bloom`, `clo`, `loai_cau` | 200 |
+| 13 | POST | `/api/de-thi/sinh-thu` | Sinh đề xem trước (không lưu) | ma trận đề ở mục 2.3 | 200 |
+| 14 | POST | `/api/de-thi` | Chốt lưu đề thi | `tieu_de`, `ma_mon_hoc`, `chi_tiet` | 201 |
+| 15 | GET | `/api/de-thi` | Danh sách đề đã lưu | `ma_mon_hoc`, `limit` | 200 |
+| 16 | GET | `/api/de-thi/{ma_de_thi}` | Xem chi tiết đề đã lưu | | 200 |
+| 17 | DELETE | `/api/de-thi/{ma_de_thi}` | Xóa đề đã lưu | | 200 |
+| 18 | GET | `/api/de-thi/{ma_de_thi}/xuat` | Xuất `.docx` / `.zip` từ đề đã lưu | `loai` (`de`/`dap_an`/`zip`), `so_ma_de`, `ma_de`, `ten_truong`, `ten_khoa` | 200 |
+| 19 | POST | `/api/de-thi/xuat-truoc` | Xuất `.docx` / `.zip` từ đề xem trước | `loai`, `cac_cau` hoặc `cac_ma_de` | 200 |
 
-Phân bố file: endpoint 1 ở [`main.py`](../api/main.py), 2–8 ở [`routes_m1.py`](../api/routes_m1.py), 9 ở [`routes_m2.py`](../api/routes_m2.py), 10–16 ở [`routes_m3.py`](../api/routes_m3.py).
+Phân bố file: endpoint 1 ở [`main.py`](../api/main.py), 2–11 ở [`routes_m1.py`](../api/routes_m1.py), 12 ở [`routes_m2.py`](../api/routes_m2.py), 13–19 ở [`routes_m3.py`](../api/routes_m3.py).
 
-Mã lỗi HTTP thường gặp: `400` (trùng mã học phần hoặc sai quy tắc nghiệp vụ), `404` (không tìm thấy đề), `409` (trùng mã đề), `413` (file > 15 MB), `422` (sai kiểu dữ liệu hoặc > 1.000 câu/lần), `503` (mất kết nối PostgreSQL).
+Mã lỗi HTTP thường gặp: `400` (trùng mã học phần hoặc sai quy tắc nghiệp vụ), `404` (không tìm thấy câu hỏi cần sửa/xóa hoặc không tìm thấy đề thi đã lưu), `409` (trùng mã đề), `413` (file > 15 MB), `422` (sai kiểu dữ liệu hoặc > 1.000 câu/lần), `503` (mất kết nối PostgreSQL).
 
 ## 6. Kiểm thử offline
 
@@ -294,12 +303,12 @@ Các hàm điều phối nhận phụ thuộc qua tham số `phu_thuoc` (Depende
 
 | File | Phạm vi kiểm tra |
 | --- | --- |
-| [`test_m1_sts.py`](../tests/test_m1_sts.py) | Làm sạch, luật bắt bẫy, nhánh `HASH_RULE`, tách hash MCQ, ngữ cảnh Cha–Con, đọc Excel (gồm `MaNhom`/`ThuTuY`) & Word |
-| [`test_m1_db_api.py`](../tests/test_m1_db_api.py) | Truy vấn DB (lọc dòng Cha, `LEFT JOIN` Cha–Con), API M1, CORS `expose_headers` và lỗi hệ thống |
+| [`test_m1_sts.py`](../tests/test_m1_sts.py) | Làm sạch, luật bắt bẫy, nhánh `HASH_RULE`, tách hash MCQ, ngữ cảnh Cha–Con, đọc Excel (gồm `MaNhom`/`ThuTuY`/`KieuHienThi`/`TrongSo`) & Word (đoạn văn + bảng 6 dạng) |
+| [`test_m1_db_api.py`](../tests/test_m1_db_api.py) | Truy vấn DB (lọc dòng Cha, `LEFT JOIN` Cha–Con), CRUD sửa/xóa mềm câu hỏi (`PUT`/`DELETE` kèm re-hash & re-embed), lưu nhóm Cha–Con nguyên tử, API M1, CORS `expose_headers` và lỗi hệ thống |
 | [`test_m2_str.py`](../tests/test_m2_str.py) | Công thức trọng số động, xếp hạng, tham số sai, kiểm tra không trùng route API |
-| [`test_m3_generation.py`](../tests/test_m3_generation.py) | Kiểm tra ma trận, pre-check, gom khối `ExamUnit`, chọn câu tránh xung đột cấp khối, chia điểm trọng số tròn 10.00, đảo mã đề, xuất `.docx`/`.zip` và API |
+| [`test_m3_generation.py`](../tests/test_m3_generation.py) | Kiểm tra ma trận, pre-check, gom khối `ExamUnit`, chọn câu tránh xung đột cấp khối, chia điểm trọng số tròn 10.00, đảo mã đề, bảng đáp án ngang 2–3 hàng, đồng bộ gom khối `GROUP_MCQ` và xuất `.docx`/`.zip` |
 
-Tổng số ca kiểm thử `pytest` offline thực thi hiện tại là **97 passed**. File [`.pre-commit-config.yaml`](../.pre-commit-config.yaml) cấu hình chạy tự động 3 bước: `ruff --fix`, `mypy` và `pytest`.
+Tổng số ca kiểm thử `pytest` offline thực thi hiện tại là **133 passed**. File [`.pre-commit-config.yaml`](../.pre-commit-config.yaml) cấu hình chạy tự động 3 bước: `ruff --fix`, `mypy` và `pytest`.
 
 ## 7. Giới hạn hiện tại
 
@@ -314,8 +323,5 @@ Tổng số ca kiểm thử `pytest` offline thực thi hiện tại là **97 pa
 Các tính năng sau **chưa triển khai** trong phiên bản hiện tại:
 
 * So sánh độ tương đồng đa phương thức cho câu hỏi có hình vẽ/sơ đồ (kết hợp embedding văn bản và embedding ảnh).
-* Giao diện Web và bộ đọc file Word (`.docx`) cho câu hỏi nhiều ý `GROUP_ESSAY` / `GROUP_MCQ` (tầng CSDL, Excel, Solver và xuất `.docx` đã hoàn thiện).
-* Phân quyền vai trò (Giảng viên ra đề, Trưởng bộ môn duyệt đề, Quản trị viên).
-=======
-* Hỗ trợ câu tự luận nhiều ý cha–con thuộc nhiều chương khác nhau (bổ sung bảng nối `cau_hoi_chuong` hoặc khóa đệ quy `ma_cau_cha`).
+* Bộ đọc file Word (`.docx`) **dạng đoạn văn tự do** cho câu hỏi nhóm `GROUP_ESSAY` / `GROUP_MCQ` (hiện Word **dạng Bảng / Table**, Excel, tầng CSDL, giao diện Web 6 dạng, Solver và xuất `.docx` UNETI đã hỗ trợ đầy đủ cả 6 dạng; Word dạng đoạn văn giới hạn ở câu đơn và MCQ Type K).
 * Phân quyền vai trò (Giảng viên ra đề, Trưởng bộ môn duyệt đề, Quản trị viên).

@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 import threading
 
 import numpy as np
@@ -24,6 +26,7 @@ def segment_text(text: str) -> str:
 
 
 def embed_many(texts: list[str]) -> np.ndarray:
+    global _model
     if isinstance(texts, str):
         raise TypeError("embed_many cần một danh sách chuỗi, không phải một chuỗi đơn. Hãy dùng embed_one.")
     for i, t in enumerate(texts):
@@ -35,10 +38,11 @@ def embed_many(texts: list[str]) -> np.ndarray:
     if len(texts) == 0:
         return np.zeros((0, EMBEDDING_DIM), dtype=np.float32)
 
-    segmented = [segment_text(t) for t in texts]
-    model = load_model()
     with _EMBED_LOCK:
-        vectors = model.encode(segmented, normalize_embeddings=True, show_progress_bar=False)
+        if _model is None:
+            _model = SentenceTransformer(MODEL_NAME)
+        segmented = [ViTokenizer.tokenize(t) for t in texts]
+        vectors = _model.encode(segmented, normalize_embeddings=True, show_progress_bar=False)
     return np.asarray(vectors, dtype=np.float32)
 
 

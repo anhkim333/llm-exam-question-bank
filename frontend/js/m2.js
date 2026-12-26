@@ -1,8 +1,11 @@
 (() => {
   'use strict';
 
-  const { $, esc, state, api, toast, setBusy, onCatalogChange } = window.SQB;
-  let lastCourse = '';
+  const {
+    $, esc, formatQuestionTypeLabel, formatSimilarityPct, state, api, toast, setBusy, onCatalogChange,
+    toggleSymbolPopover, closeSymbolPopover,
+  } = window.SQB;
+  let lastCourse = null;
   const LABEL = {
     RAT_LIEN_QUAN: { cls: 'badge-ok', text: 'Rất liên quan' },
     LIEN_QUAN: { cls: 'badge-warn', text: 'Liên quan' },
@@ -24,6 +27,18 @@
     $('s-results').innerHTML = '<div class="empty-box">Nhập từ khóa mô tả kiến thức bên trái và bấm <b>Tìm kiếm</b> để tra cứu theo ngữ nghĩa.</div>';
   }
 
+  function formatParentContextTitle(c) {
+    const thuTu = Number(c?.thu_tu_y);
+    if (!Number.isInteger(thuTu) || thuTu < 1) return 'Đề dẫn Cha:';
+    const loaiNhom = String(c?.loai_nhom || '').trim().toUpperCase();
+    const kieu = String(c?.kieu_hien_thi || '').trim().toLowerCase();
+    if (loaiNhom === 'GROUP_ESSAY' && kieu !== 'chum') {
+      const letter = thuTu <= 26 ? String.fromCharCode(96 + thuTu) : `y${thuTu}`;
+      return `Đề dẫn Cha (Ý ${letter}):`;
+    }
+    return `Đề dẫn Cha (Câu chùm #${thuTu}):`;
+  }
+
   function renderResults(data) {
     const items = data.ket_qua || [];
     $('s-meta').textContent = `${items.length} kết quả (lọc từ ${data.tong_ung_vien_loc_tho ?? 0} ứng viên)`;
@@ -34,13 +49,23 @@
 
     $('s-results').innerHTML = items.map((c, idx) => {
       const b = LABEL[c.muc_lien_quan] || LABEL.IT_LIEN_QUAN;
-      const tags = [c.ma_hien_thi, c.ma_mon_hoc, c.ten_chuong, c.ten_muc_do, c.clo, c.loai_cau].filter(Boolean);
+      const typeLabel = formatQuestionTypeLabel(c.loai_nhom || c.loai_cau, c.kieu_hien_thi);
+      const tags = [c.ma_hien_thi, c.ma_mon_hoc, c.ten_chuong, c.ten_muc_do, c.clo, typeLabel].filter(Boolean);
+      const parentText = String(c.noi_dung_cha || '').trim();
+      const parentHtml = parentText
+        ? `<div class="sts-parent-ctx"><b>${esc(formatParentContextTitle(c))}</b>\n${esc(parentText)}</div>`
+        : '';
+      const totalPct = formatSimilarityPct(c.diem_lien_quan) || '0.0%';
+      const cosPct = formatSimilarityPct(c.diem_cosine) || '0.0%';
+      const totalTitle = `Điểm tổng hợp STR: ${Number(c.diem_lien_quan ?? 0).toFixed(4)}`;
+      const cosTitle = `Cosine: ${Number(c.diem_cosine ?? 0).toFixed(4)}`;
       return `
         <div class="item-card">
           <div class="row-between wrap">
-            <span class="badge ${b.cls}">#${idx + 1} · ${b.text} (${Number(c.diem_lien_quan).toFixed(3)})</span>
-            <span class="muted">Cosine: ${Number(c.diem_cosine).toFixed(4)}</span>
+            <span class="badge ${esc(b.cls)}" title="${esc(totalTitle)}">#${esc(idx + 1)} · ${esc(b.text)} · Tổng hợp ${esc(totalPct)}</span>
+            <span class="muted" title="${esc(cosTitle)}">Tương đồng: <b>${esc(cosPct)}</b></span>
           </div>
+          ${parentHtml}
           <p class="item-text">${esc(c.noi_dung)}</p>
           <div class="muted small-text">${esc(tags.join(' · '))}</div>
         </div>`;
@@ -49,9 +74,16 @@
 
   async function handleSearch(e) {
     e.preventDefault();
+    closeSymbolPopover();
     if (!state.selectedCourse) return toast('Hãy chọn một học phần trước.', 'err');
     const noi_dung = $('s-query').value.trim();
     if (!noi_dung) return toast('Nhập từ khóa tìm kiếm trước.', 'err');
+    if (!/[\p{L}\p{N}]/u.test(noi_dung)) {
+      $('s-meta').textContent = 'Cần thêm chữ hoặc số';
+      $('s-results').innerHTML =
+        '<div class="alert alert-warn">Tìm kiếm ngữ nghĩa cần có chữ hoặc số đi kèm ký hiệu (ví dụ: <b>P ∧ Q</b>, <b>O(n²)</b>). Nếu muốn lọc theo ký hiệu đơn lẻ, hãy dùng <b>Kho câu hỏi</b> ở tab <b>Kho lưu trữ</b>.</div>';
+      return;
+    }
 
     const targetCourse = state.selectedCourse;
     const btn = $('btn-run-search');
@@ -86,8 +118,18 @@
       syncChapterSelect(changed);
       if (changed) renderEmpty();
     });
+    window.addEventListener('sqb:question-mutated', () => {
+      renderEmpty();
+    });
+    $('m2-form').addEventListener('click', (e) => {
+      const symBtn = e.target.closest('.sym-btn[data-sym-target]');
+      if (!symBtn) return;
+      const target = $(symBtn.dataset.symTarget);
+      if (target) toggleSymbolPopover(symBtn, target);
+    });
     $('m2-form').addEventListener('submit', handleSearch);
     $('btn-reset-search').addEventListener('click', () => {
+      closeSymbolPopover();
       $('m2-form').reset();
       syncChapterSelect(true);
       renderEmpty();

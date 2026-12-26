@@ -2,14 +2,32 @@ from __future__ import annotations
 
 from typing import Any, Literal
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
+
+from core.exam_generation.exam_export import TEN_KHOA_MAC_DINH, TEN_TRUONG_MAC_DINH
+
+MAX_SMALLINT = 32_767
+MAX_INT32 = 2_147_483_647
+MAX_BIGINT = 9_223_372_036_854_775_807
+MAX_TRONG_SO = 1000.0
 
 
 def _rong_thanh_none(v: Any) -> Any:
     if isinstance(v, str):
+        if "\x00" in v:
+            raise ValueError("Chuỗi chứa ký tự NUL không hợp lệ.")
         sach = v.strip()
         return sach or None
     return v
+
+
+def _sach_khong_nul(v: str, thong_diep: str = "Không được để trống.") -> str:
+    if "\x00" in v:
+        raise ValueError("Chuỗi chứa ký tự NUL không hợp lệ.")
+    sach = v.strip()
+    if not sach:
+        raise ValueError(thong_diep)
+    return sach
 
 
 def _kiem_tra_loai_cau_tuy_chon(v: str | None) -> str | None:
@@ -29,9 +47,34 @@ class MonHocPayload(BaseModel):
     @field_validator("ma_mon_hoc", "ten_mon_hoc")
     @classmethod
     def khong_rong_mh(cls, v: str) -> str:
+        return _sach_khong_nul(v)
+
+    @field_validator("mo_ta")
+    @classmethod
+    def chan_nul_mo_ta(cls, v: str) -> str:
+        if "\x00" in v:
+            raise ValueError("Chuỗi chứa ký tự NUL không hợp lệ.")
+        return v
+
+
+class YConPayload(BaseModel):
+    noi_dung: str = Field(..., min_length=1, max_length=5000)
+    chuong: str | int | None = Field(default=None)
+    bloom: str | int | None = Field(default=None)
+    clo: str = Field(default="")
+    muc_do_van_dung: str = Field(default="")
+    loai_cau: str = Field(default="")
+    lua_chon: dict[str, str] = Field(default_factory=dict)
+    dap_an: str = Field(default="")
+    thu_tu_y: int | None = Field(default=None, ge=1, le=MAX_SMALLINT)
+    trong_so: float | None = Field(default=None, gt=0.0, le=MAX_TRONG_SO)
+
+    @field_validator("noi_dung")
+    @classmethod
+    def khong_rong_y_con(cls, v: str) -> str:
         sach = v.strip()
         if not sach:
-            raise ValueError("Không được để trống.")
+            raise ValueError("Nội dung ý con không được để trống.")
         return sach
 
 
@@ -42,42 +85,65 @@ class CauHoiPayload(BaseModel):
     bloom: str | int = Field(..., description="1..4 hoặc tên mức Bloom")
     clo: str = Field(default="")
     muc_do_van_dung: str = Field(default="")
-    loai_cau: str = Field(default="ESSAY", description="MCQ hoặc ESSAY")
+    loai_cau: str = Field(
+        default="ESSAY",
+        description="MCQ, ESSAY, GROUP_MCQ hoặc GROUP_ESSAY",
+    )
+    kieu_hien_thi: str = Field(default="", description="'nhieu_y' (mặc định) hoặc 'chum'")
+    trong_so: float | None = Field(default=None, gt=0.0, le=MAX_TRONG_SO)
     lua_chon: dict[str, str] = Field(default_factory=dict)
     dap_an: str = Field(default="")
+    cac_y_con: list[YConPayload] = Field(default_factory=list)
 
     @field_validator("noi_dung", "ma_mon_hoc")
     @classmethod
     def khong_rong_cau_hoi(cls, v: str) -> str:
-        sach = v.strip()
-        if not sach:
-            raise ValueError("Không được để trống hoặc chỉ chứa khoảng trắng.")
-        return sach
+        return _sach_khong_nul(v, "Không được để trống hoặc chỉ chứa khoảng trắng.")
 
     @field_validator("loai_cau")
     @classmethod
     def kiem_tra_loai_cau_payload(cls, v: str) -> str:
         sach = v.strip().upper()
-        if sach not in ("MCQ", "ESSAY"):
-            raise ValueError("loai_cau chỉ chấp nhận 'MCQ' hoặc 'ESSAY'.")
+        if sach not in ("MCQ", "ESSAY", "GROUP_MCQ", "GROUP_ESSAY"):
+            raise ValueError(
+                "loai_cau chỉ chấp nhận 'MCQ', 'ESSAY', 'GROUP_MCQ' hoặc 'GROUP_ESSAY'."
+            )
         return sach
+
+    @field_validator("kieu_hien_thi")
+    @classmethod
+    def kiem_tra_kieu_hien_thi(cls, v: str) -> str:
+        sach = v.strip().lower()
+        if sach not in ("", "nhieu_y", "chum"):
+            raise ValueError("kieu_hien_thi chỉ chấp nhận 'nhieu_y' hoặc 'chum'.")
+        return "" if sach == "nhieu_y" else sach
+
+    @model_validator(mode="after")
+    def kiem_tra_nhom_cau_hoi(self) -> CauHoiPayload:
+        la_nhom = self.loai_cau in ("GROUP_MCQ", "GROUP_ESSAY")
+        if la_nhom and not self.cac_y_con:
+            raise ValueError(f"Loại câu '{self.loai_cau}' bắt buộc phải có ít nhất 1 ý con.")
+        if not la_nhom and self.cac_y_con:
+            raise ValueError("Câu hỏi đơn không được truyền cac_y_con.")
+        if self.kieu_hien_thi == "chum" and self.loai_cau != "GROUP_ESSAY":
+            raise ValueError("kieu_hien_thi='chum' chỉ áp dụng cho loại câu 'GROUP_ESSAY'.")
+        return self
 
 
 class KiemTraTrungRequest(BaseModel):
     ma_mon_hoc: str = Field(default="DSA", min_length=1, max_length=20)
     noi_dung: str = Field(..., min_length=1, max_length=5000)
+    noi_dung_cha: str = Field(default="", max_length=5000)
     top_k: int = Field(default=10, ge=1, le=20)
     ghi_log: bool = Field(default=True)
-    ma_cau_hoi_bo_qua: int | None = Field(default=None, ge=1)
+    ma_cau_hoi_bo_qua: int | None = Field(default=None, ge=1, le=MAX_BIGINT)
+    ma_cau_cha_bo_qua: int | None = Field(default=None, ge=1, le=MAX_BIGINT)
     dap_an_dung_noi_dung: str = Field(default="", max_length=1000)
 
     @field_validator("noi_dung", "ma_mon_hoc")
     @classmethod
     def khong_rong_sts(cls, v: str) -> str:
-        sach = v.strip()
-        if not sach:
-            raise ValueError("Không được để trống hoặc chỉ chứa khoảng trắng.")
-        return sach
+        return _sach_khong_nul(v, "Không được để trống hoặc chỉ chứa khoảng trắng.")
 
 
 class LuuDanhSachRequest(BaseModel):
@@ -90,10 +156,38 @@ class LuuDanhSachRequest(BaseModel):
     @field_validator("ma_mon_hoc")
     @classmethod
     def khong_rong_luu_ds(cls, v: str) -> str:
-        sach = v.strip()
-        if not sach:
-            raise ValueError("Mã học phần không được để trống hoặc chỉ chứa khoảng trắng.")
-        return sach
+        return _sach_khong_nul(v, "Mã học phần không được để trống hoặc chỉ chứa khoảng trắng.")
+
+
+class CapNhatYConPayload(BaseModel):
+    ma_cau_hoi: int = Field(..., ge=1, le=MAX_BIGINT)
+    noi_dung: str = Field(..., min_length=1, max_length=5000)
+    bloom: int = Field(..., ge=1, le=4)
+    clo: str = Field(default="")
+    trong_so: float | None = Field(default=None, gt=0.0, le=MAX_TRONG_SO)
+    lua_chon: dict[str, str] = Field(default_factory=dict)
+    dap_an: str = Field(default="")
+
+    @field_validator("noi_dung")
+    @classmethod
+    def khong_rong_y_con_cap_nhat(cls, v: str) -> str:
+        return _sach_khong_nul(v, "Nội dung ý con không được để trống.")
+
+
+class CapNhatCauHoiRequest(BaseModel):
+    noi_dung: str = Field(..., min_length=1, max_length=5000)
+    ma_chuong: int = Field(..., ge=1, le=MAX_INT32)
+    bloom: int | None = Field(default=None, ge=1, le=4)
+    clo: str = Field(default="")
+    trong_so: float | None = Field(default=None, gt=0.0, le=MAX_TRONG_SO)
+    lua_chon: dict[str, str] = Field(default_factory=dict)
+    dap_an: str = Field(default="")
+    cac_y_con: list[CapNhatYConPayload] | None = Field(default=None)
+
+    @field_validator("noi_dung")
+    @classmethod
+    def khong_rong_noi_dung_cap_nhat(cls, v: str) -> str:
+        return _sach_khong_nul(v, "Nội dung câu hỏi không được để trống.")
 
 
 class TimKiemRequest(BaseModel):
@@ -109,19 +203,16 @@ class TimKiemRequest(BaseModel):
         description="Bỏ trống để tìm trên tất cả học phần",
     )
     top_k: int = Field(default=10, ge=1, le=50)
-    ma_chuong: int | None = Field(default=None, ge=1)
+    ma_chuong: int | None = Field(default=None, ge=1, le=MAX_INT32)
     bloom: int | None = Field(default=None, ge=1, le=4, description="Mức Bloom mục tiêu (1..4)")
     clo: str | None = Field(default=None, max_length=20, description="Ví dụ: CLO1, CLO2")
     loai_cau: str | None = Field(default=None, description="MCQ hoặc ESSAY")
-    ma_cau_hoi_bo_qua: int | None = Field(default=None, ge=1)
+    ma_cau_hoi_bo_qua: int | None = Field(default=None, ge=1, le=MAX_BIGINT)
 
     @field_validator("noi_dung")
     @classmethod
     def noi_dung_khong_rong(cls, v: str) -> str:
-        sach = v.strip()
-        if not sach:
-            raise ValueError("Nội dung tìm kiếm không được để trống.")
-        return sach
+        return _sach_khong_nul(v, "Nội dung tìm kiếm không được để trống.")
 
     @field_validator(
         "ma_mon_hoc",
@@ -161,10 +252,17 @@ class SinhDeRequest(BaseModel):
     @field_validator("ma_mon_hoc", "tieu_de")
     @classmethod
     def khong_rong_sinh_de(cls, v: str) -> str:
-        sach = v.strip()
-        if not sach:
-            raise ValueError("Không được để trống hoặc chỉ chứa khoảng trắng.")
-        return sach
+        return _sach_khong_nul(v, "Không được để trống hoặc chỉ chứa khoảng trắng.")
+
+    @field_validator("rang_buoc_chuong")
+    @classmethod
+    def kiem_tra_ma_chuong_sinh_de(
+        cls, v: dict[int, tuple[int, int]]
+    ) -> dict[int, tuple[int, int]]:
+        for ma_ch in v:
+            if not (1 <= int(ma_ch) <= MAX_INT32):
+                raise ValueError(f"Mã chương nằm ngoài giới hạn hợp lệ: {ma_ch}.")
+        return v
 
     @field_validator("loai_cau", "seed", mode="before")
     @classmethod
@@ -178,7 +276,7 @@ class SinhDeRequest(BaseModel):
 
 
 class ChiTietCauDePayload(BaseModel):
-    ma_cau_hoi: int = Field(..., ge=1)
+    ma_cau_hoi: int = Field(..., ge=1, le=MAX_BIGINT)
     thu_tu: int = Field(..., ge=1, le=200)
     diem: float = Field(..., gt=0.0, le=100.0)
 
@@ -195,15 +293,17 @@ class LuuDeThiRequest(BaseModel):
     @field_validator("ma_mon_hoc", "tieu_de")
     @classmethod
     def khong_rong_luu_de(cls, v: str) -> str:
-        sach = v.strip()
-        if not sach:
-            raise ValueError("Không được để trống hoặc chỉ chứa khoảng trắng.")
-        return sach
+        return _sach_khong_nul(v, "Không được để trống hoặc chỉ chứa khoảng trắng.")
 
     @field_validator("ma_de_thi", mode="before")
     @classmethod
     def chuan_hoa_ma_de_thi(cls, v: Any) -> Any:
         return _rong_thanh_none(v)
+
+
+class MaDeXuatPayload(BaseModel):
+    ma_de: str = Field(default="", max_length=20)
+    cac_cau: list[dict[str, Any]] = Field(..., min_length=1, max_length=200)
 
 
 class XuatDeTruocRequest(BaseModel):
@@ -213,9 +313,15 @@ class XuatDeTruocRequest(BaseModel):
     ten_mon_hoc: str = Field(default="", max_length=100)
     thoi_gian_lam_bai: int = Field(default=60, ge=1, le=300)
     ma_de: str = Field(default="", max_length=20)
-    ten_truong: str = Field(
-        default="TRƯỜNG ĐẠI HỌC KINH TẾ - KỸ THUẬT CÔNG NGHIỆP", max_length=150
-    )
-    ten_khoa: str = Field(default="KHOA CÔNG NGHỆ THÔNG TIN", max_length=150)
-    cac_cau: list[dict[str, Any]] = Field(default_factory=list)
-    cac_ma_de: list[dict[str, Any]] = Field(default_factory=list)
+    ten_truong: str = Field(default=TEN_TRUONG_MAC_DINH, max_length=150)
+    ten_khoa: str = Field(default=TEN_KHOA_MAC_DINH, max_length=150)
+    cac_cau: list[dict[str, Any]] = Field(default_factory=list, max_length=200)
+    cac_ma_de: list[MaDeXuatPayload] = Field(default_factory=list, max_length=20)
+
+    @model_validator(mode="after")
+    def kiem_tra_du_lieu_xuat(self) -> XuatDeTruocRequest:
+        if self.loai in ("de", "dap_an") and not self.cac_cau:
+            raise ValueError(
+                "Danh sách cac_cau không được để trống khi xuất đề hoặc đáp án."
+            )
+        return self

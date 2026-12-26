@@ -240,8 +240,15 @@ def test_routes_m3_schemas_luu_404_va_xuat(monkeypatch: pytest.MonkeyPatch) -> N
     with zipfile.ZipFile(io.BytesIO(res_zip.body)) as zf:
         assert len(zf.namelist()) == 4
 
+    from pydantic import ValidationError
+
+    with pytest.raises(ValidationError):
+        XuatDeTruocRequest(loai="de", cac_cau=[])
+
     with pytest.raises(HTTPException) as exc_400:
-        routes_m3.xuat_de_xem_truoc(XuatDeTruocRequest(loai="de", cac_cau=[]))
+        routes_m3.xuat_de_xem_truoc(
+            XuatDeTruocRequest(loai="zip", cac_cau=[{"noi_dung": "x"}], cac_ma_de=[])
+        )
     assert exc_400.value.status_code == 400
 
 
@@ -710,10 +717,11 @@ def test_xuat_docx_danh_so_tuan_tu_khi_tron_mcq_essay() -> None:
 
     raw_da = exam_export.xuat_dap_an_docx(cac_cau_tron, tieu_de="Đề trộn", ma_mon_hoc="DSA")
     doc_da = Document(io.BytesIO(raw_da))
-    # Bảng 0: tiêu đề UNETI, Bảng 1: bảng đáp án MCQ
+    # Bảng 0: tiêu đề UNETI, Bảng 1: bảng đáp án MCQ ngang 2 hàng
     bang_mcq = doc_da.tables[1]
-    assert bang_mcq.rows[1].cells[0].text.strip() == "1"
-    assert bang_mcq.rows[1].cells[1].text.strip() == "B"
+    assert len(bang_mcq.rows) == 2 and len(bang_mcq.columns) == 2
+    assert [c.text.strip() for c in bang_mcq.rows[0].cells] == ["Câu", "1"]
+    assert [c.text.strip() for c in bang_mcq.rows[1].cells] == ["Đáp án", "B"]
     text_da = "\n".join(p.text for p in doc_da.paragraphs)
     assert "Câu 2 (5 điểm): Hướng dẫn tự luận" in text_da
 
@@ -1229,6 +1237,15 @@ def test_dao_ma_de_theo_khoi_giu_thu_tu_y_va_dao_abcd_group_mcq() -> None:
     assert len(cac_lc_201) > 1
 
 
+def _trich_van_ban_doc_va_bang(doc: Any) -> str:
+    cac_dong = [p.text for p in doc.paragraphs]
+    for bang in doc.tables:
+        for hang in bang.rows:
+            for o in hang.cells:
+                cac_dong.extend(p.text for p in o.paragraphs)
+    return "\n".join(cac_dong)
+
+
 def test_xuat_word_nhom_group_mcq_va_group_essay_va_routes_m3_tu_db() -> None:
     ds_db = [
         {
@@ -1341,7 +1358,7 @@ def test_xuat_word_nhom_group_mcq_va_group_essay_va_routes_m3_tu_db() -> None:
 
     de_bytes = exam_export.xuat_de_thi_docx(cac_cau, tieu_de="Đề nhiều ý", ma_mon_hoc="DSA", ma_de="101")
     doc_de = Document(io.BytesIO(de_bytes))
-    text_de = "\n".join(p.text for p in doc_de.paragraphs)
+    text_de = _trich_van_ban_doc_va_bang(doc_de)
     assert "Dùng ngữ liệu sau cho các câu 2–3:" in text_de
     assert "Cho cây BST chèn lần lượt 8, 3, 10." in text_de
     assert "Câu 2 (1.5 điểm):" in text_de
@@ -1353,11 +1370,886 @@ def test_xuat_word_nhom_group_mcq_va_group_essay_va_routes_m3_tu_db() -> None:
     da_bytes = exam_export.xuat_dap_an_docx(cac_cau, tieu_de="Đề nhiều ý", ma_mon_hoc="DSA", ma_de="101")
     doc_da = Document(io.BytesIO(da_bytes))
     text_da = "\n".join(p.text for p in doc_da.paragraphs)
-    # Bảng đáp án MCQ phẳng 1..3
-    o_bang = [c.text.strip() for row in doc_da.tables[1].rows for c in row.cells]
-    assert "1" in o_bang and "2" in o_bang and "3" in o_bang
+    # Bảng đáp án MCQ ngang 3 hàng (3 câu điểm không đều: 2; 1,5; 1,5)
+    bang_mcq = doc_da.tables[1]
+    assert len(bang_mcq.rows) == 3 and len(bang_mcq.columns) == 4
+    assert [c.text.strip() for c in bang_mcq.rows[0].cells] == ["Câu", "1", "2", "3"]
+    assert [c.text.strip() for c in bang_mcq.rows[1].cells] == ["Đáp án", "B", "B", "A"]
+    assert [c.text.strip() for c in bang_mcq.rows[2].cells] == ["Điểm", "2", "1,5", "1,5"]
     # Hướng dẫn chấm tự luận khớp Câu 4 -> a), b)
     assert "Câu 4 (5 điểm):" in text_da
     assert "a) (2.5 điểm): Chọn chốt và phân hoạch." in text_da
     assert "b) (2.5 điểm): O(n^2) khi mảng đã có thứ tự." in text_da
+
+
+def test_khung_tieu_de_uneti_chuan_numpages_va_ma_de() -> None:
+    from docx.oxml.ns import qn
+
+    cau_mau = [
+        {
+            "thu_tu": 1,
+            "loai_cau": "MCQ",
+            "noi_dung": "Stack hoạt động theo nguyên lý nào?",
+            "lua_chon": {"A": "FIFO", "B": "LIFO", "C": "LRU", "D": "RR"},
+            "dap_an_dung": "B",
+            "diem": 10.0,
+        }
+    ]
+
+    # 1. File đề có mã đề 101 và đầy đủ ten_mon_hoc
+    raw_de = exam_export.xuat_de_thi_docx(
+        cau_mau,
+        tieu_de="Đề thi cuối kỳ",
+        ma_mon_hoc="DSA",
+        ten_mon_hoc="Cấu trúc dữ liệu và Giải thuật",
+        thoi_gian_lam_bai=90,
+        ma_de="101",
+    )
+    doc_de = Document(io.BytesIO(raw_de))
+    tbl = doc_de.tables[0]
+    trai = tbl.rows[0].cells[0].text
+    phai = tbl.rows[0].cells[1].text
+    toan_bo_p = "\n".join(p.text for p in doc_de.paragraphs)
+
+    assert "BỘ CÔNG THƯƠNG" not in trai
+    assert "BỘ CÔNG THƯƠNG" not in toan_bo_p
+    assert "Học phần:" not in toan_bo_p
+    assert "Không sử dụng tài liệu" not in toan_bo_p
+
+    # Cột trái: 2 dòng tên trường -> gạch ngang -> tên khoa
+    assert "TRƯỜNG ĐẠI HỌC" in trai
+    assert "KINH TẾ - KỸ THUẬT CÔNG NGHIỆP" in trai
+    assert "KHOA CÔNG NGHỆ THÔNG TIN" in trai
+    pos_truong = trai.index("KINH TẾ - KỸ THUẬT CÔNG NGHIỆP")
+    pos_gach = trai.index("──")
+    pos_khoa = trai.index("KHOA CÔNG NGHỆ THÔNG TIN")
+    assert pos_truong < pos_gach < pos_khoa
+
+    # Cột phải: chuẩn UNETI
+    assert "ĐỀ THI HẾT HỌC PHẦN" in phai
+    assert "CẤU TRÚC DỮ LIỆU VÀ GIẢI THUẬT" in phai
+    assert "Hệ đào tạo: ĐẠI HỌC" in phai
+    assert "Thời gian làm bài: 90 phút, không kể thời gian phát đề" in phai
+    assert "Đề thi gồm" in phai and "trang" in phai
+    assert phai.rstrip().endswith("──")
+
+    # Dòng mã đề dưới bảng tiêu đề
+    assert "ĐỀ SỐ 101" in toan_bo_p
+
+    # Kiểm tra layout bảng fixed, không viền dưới, độ rộng 2 cột hợp lý (~48%/52%)
+    tbl_pr = tbl._tbl.tblPr
+    layout = tbl_pr.find(qn("w:tblLayout"))
+    assert layout is not None and layout.get(qn("w:type")) == "fixed"
+    bottom_border = tbl_pr.find(f"{qn('w:tblBorders')}/{qn('w:bottom')}")
+    assert bottom_border is not None and bottom_border.get(qn("w:val")) == "none"
+    w_trai = tbl.rows[0].cells[0].width
+    w_phai = tbl.rows[0].cells[1].width
+    assert w_trai is not None and w_phai is not None and w_trai < w_phai
+
+    # Kiểm tra trường OpenXML NUMPAGES (có xml:space="preserve") và updateFields=true
+    xml_de = doc_de.element.xml
+    assert "NUMPAGES" in xml_de
+    instr_nodes = tbl.rows[0].cells[1]._tc.findall(f".//{qn('w:instrText')}")
+    assert any(
+        "NUMPAGES" in (n.text or "") and n.get("{http://www.w3.org/XML/1998/namespace}space") == "preserve"
+        for n in instr_nodes
+    )
+    fld_types = [
+        n.get(qn("w:fldCharType"))
+        for n in tbl.rows[0].cells[1]._tc.findall(f".//{qn('w:fldChar')}")
+    ]
+    assert {"begin", "separate", "end"}.issubset(set(fld_types))
+    upd = doc_de.settings.element.find(qn("w:updateFields"))
+    assert upd is not None and upd.get(qn("w:val")) == "true"
+
+    # 2. File đề gốc (ma_de="") -> ẩn dòng ĐỀ SỐ, fallback tên môn sang ma_mon_hoc
+    raw_goc = exam_export.xuat_de_thi_docx(
+        cau_mau,
+        tieu_de="Đề thi thử",
+        ma_mon_hoc="dsa",
+        ten_mon_hoc="",
+        ma_de="",
+        ten_truong="Trường Đại học Bách Khoa Hà Nội",
+        ten_khoa="Khoa Toán - Tin",
+    )
+    doc_goc = Document(io.BytesIO(raw_goc))
+    assert "ĐỀ SỐ" not in "\n".join(p.text for p in doc_goc.paragraphs)
+    trai_goc = doc_goc.tables[0].rows[0].cells[0].text
+    phai_goc = doc_goc.tables[0].rows[0].cells[1].text
+    assert "TRƯỜNG ĐẠI HỌC\nBÁCH KHOA HÀ NỘI" in trai_goc
+    assert "KHOA TOÁN - TIN" in trai_goc
+    assert "DSA" in phai_goc
+
+    # 3. File đáp án: ĐÁP ÁN & HƯỚNG DẪN CHẤM + Đáp án gồm {NUMPAGES} trang + fallback tieu_de
+    raw_da = exam_export.xuat_dap_an_docx(
+        cau_mau,
+        tieu_de="Thi kết thúc",
+        ma_mon_hoc="",
+        ten_mon_hoc="",
+        ma_de="202",
+        ten_truong="Học viện Công nghệ",
+    )
+    doc_da = Document(io.BytesIO(raw_da))
+    trai_da = doc_da.tables[0].rows[0].cells[0].text
+    phai_da = doc_da.tables[0].rows[0].cells[1].text
+    assert "HỌC VIỆN CÔNG NGHỆ" in trai_da
+    assert "ĐÁP ÁN & HƯỚNG DẪN CHẤM" in phai_da
+    assert "THI KẾT THÚC" in phai_da
+    assert "Đáp án gồm" in phai_da and "trang" in phai_da
+    assert "ĐỀ SỐ 202" in "\n".join(p.text for p in doc_da.paragraphs)
+    upd_da = doc_da.settings.element.find(qn("w:updateFields"))
+    assert upd_da is not None and upd_da.get(qn("w:val")) == "true"
+
+
+def test_variants_va_xuat_word_mcq_nhieu_y_giu_nguyen_thu_tu_nhan_dinh() -> None:
+    noi_dung_type_k = (
+        "Cho các nhận định sau về cây nhị phân tìm kiếm (BST):\n"
+        "I. Duyệt trung tự (LNR) cho dãy tăng dần.\n"
+        "II. Chiều cao xấu nhất là O(n).\n"
+        "III. Tìm kiếm luôn đạt O(1).\n"
+        "IV. Nút trái luôn nhỏ hơn nút gốc.\n"
+        "Những nhận định nào ĐÚNG?"
+    )
+    cau_type_k = CauHoiTrongDe(
+        thu_tu=1,
+        ma_cau_hoi=501,
+        ma_hien_thi="DSA-0501",
+        ma_chuong=3,
+        thu_tu_chuong=3,
+        ten_chuong="Chương 3",
+        ma_muc_do=2,
+        ten_muc_do="Thông hiểu",
+        clo="CLO2",
+        loai_cau="MCQ",
+        noi_dung=noi_dung_type_k,
+        lua_chon={
+            "A": "Chỉ I và II",
+            "B": "I, II và IV",
+            "C": "I, III và IV",
+            "D": "Cả I, II, III và IV",
+        },
+        dap_an_dung="B",
+        diem=5.0,
+    )
+    cau_khoa_nhan_dinh = CauHoiTrongDe(
+        thu_tu=2,
+        ma_cau_hoi=502,
+        ma_hien_thi="DSA-0502",
+        ma_chuong=3,
+        thu_tu_chuong=3,
+        ten_chuong="Chương 3",
+        ma_muc_do=2,
+        ten_muc_do="Thông hiểu",
+        clo="CLO2",
+        loai_cau="MCQ",
+        noi_dung="Phát biểu nào sau đây đúng về hàng đợi?",
+        lua_chon={
+            "A": "Hoạt động theo FIFO",
+            "B": "Thêm ở cuối, lấy ở đầu",
+            "C": "Ứng dụng trong duyệt BFS",
+            "D": "Tất cả các nhận định trên đều đúng",
+        },
+        dap_an_dung="D",
+        diem=5.0,
+    )
+
+    assert not co_the_dao_lua_chon(cau_khoa_nhan_dinh.lua_chon)
+    assert co_the_dao_lua_chon(cau_type_k.lua_chon)
+
+    cac_ma = sinh_cac_ma_de([cau_type_k, cau_khoa_nhan_dinh], so_ma_de=5, khoa_ngau_nhien=2026)
+    cac_hoan_vi_k: set[tuple[str, ...]] = set()
+    for bien_the in cac_ma:
+        theo_id = {c.ma_cau_hoi: c for c in bien_the.cac_cau}
+        tk = theo_id[501]
+        assert tk.noi_dung == noi_dung_type_k
+        assert tk.lua_chon[tk.dap_an_dung] == "I, II và IV"
+        cac_hoan_vi_k.add(tuple(tk.lua_chon[k] for k in ("A", "B", "C", "D")))
+
+        kd = theo_id[502]
+        assert kd.dap_an_dung == "D"
+        assert kd.lua_chon["D"] == "Tất cả các nhận định trên đều đúng"
+    assert len(cac_hoan_vi_k) > 1
+
+    raw_de = exam_export.xuat_de_thi_docx(
+        cac_ma[0].cac_cau, tieu_de="Đề Type K", ma_mon_hoc="DSA", ma_de="101"
+    )
+    text_de = "\n".join(p.text for p in Document(io.BytesIO(raw_de)).paragraphs)
+    assert "I. Duyệt trung tự (LNR) cho dãy tăng dần.\nII. Chiều cao xấu nhất là O(n)." in text_de
+
+
+def test_db_va_xuat_word_uneti_phan_biet_tu_luan_nhieu_y_va_tu_luan_chum() -> None:
+    ds_db = [
+        {
+            "thu_tu": 1,
+            "diem": 2.0,
+            "ma_cau_hoi": 1,
+            "ma_chuong": 1,
+            "thu_tu_chuong": 1,
+            "ten_chuong": "Chương 1",
+            "ma_muc_do": 1,
+            "ten_muc_do": "Nhận biết",
+            "clo": "CLO1",
+            "loai_cau": "MCQ",
+            "noi_dung": "Stack là cấu trúc gì?",
+            "dap_an": {
+                "loai_cau": "MCQ",
+                "lua_chon": {"A": "FIFO", "B": "LIFO", "C": "Tree", "D": "Graph"},
+                "dap_an_dung": "B",
+            },
+            "ma_cau_cha": None,
+            "thu_tu_y": None,
+            "noi_dung_cha": "",
+            "loai_nhom": "",
+            "kieu_hien_thi": "",
+        },
+        # Tự luận nhiều ý (a, b): kieu_hien_thi rỗng (mặc định)
+        {
+            "thu_tu": 2,
+            "diem": 1.5,
+            "ma_cau_hoi": 301,
+            "ma_chuong": 2,
+            "thu_tu_chuong": 2,
+            "ten_chuong": "Chương 2",
+            "ma_muc_do": 2,
+            "ten_muc_do": "Thông hiểu",
+            "clo": "CLO2",
+            "loai_cau": "ESSAY",
+            "noi_dung": "Mô phỏng QuickSort.",
+            "dap_an": {"loai_cau": "ESSAY", "dap_an_dung": "HD a QuickSort."},
+            "ma_cau_cha": 300,
+            "thu_tu_y": 1,
+            "noi_dung_cha": "Cho mảng A = [5, 2, 9]. Thực hiện:",
+            "loai_nhom": "GROUP_ESSAY",
+            "kieu_hien_thi": "",
+        },
+        {
+            "thu_tu": 3,
+            "diem": 1.5,
+            "ma_cau_hoi": 302,
+            "ma_chuong": 2,
+            "thu_tu_chuong": 2,
+            "ten_chuong": "Chương 2",
+            "ma_muc_do": 3,
+            "ten_muc_do": "Vận dụng",
+            "clo": "CLO2",
+            "loai_cau": "ESSAY",
+            "noi_dung": "Đánh giá độ phức tạp.",
+            "dap_an": {"loai_cau": "ESSAY", "dap_an_dung": "HD b O(n log n)."},
+            "ma_cau_cha": 300,
+            "thu_tu_y": 2,
+            "noi_dung_cha": "Cho mảng A = [5, 2, 9]. Thực hiện:",
+            "loai_nhom": "GROUP_ESSAY",
+            "kieu_hien_thi": "",
+        },
+        # Tự luận chùm: kieu_hien_thi == "chum"
+        {
+            "thu_tu": 4,
+            "diem": 2.5,
+            "ma_cau_hoi": 401,
+            "ma_chuong": 3,
+            "thu_tu_chuong": 3,
+            "ten_chuong": "Chương 3",
+            "ma_muc_do": 3,
+            "ten_muc_do": "Vận dụng",
+            "clo": "CLO3",
+            "loai_cau": "ESSAY",
+            "noi_dung": "Thiết kế lược đồ quan hệ chuẩn 3NF.",
+            "dap_an": {"loai_cau": "ESSAY", "dap_an_dung": "HD Câu 3NF."},
+            "ma_cau_cha": 400,
+            "thu_tu_y": 1,
+            "noi_dung_cha": "Cho bài toán quản lý thư viện số UNETI.",
+            "loai_nhom": "GROUP_ESSAY",
+            "kieu_hien_thi": "chum",
+        },
+        {
+            "thu_tu": 5,
+            "diem": 2.5,
+            "ma_cau_hoi": 402,
+            "ma_chuong": 3,
+            "thu_tu_chuong": 3,
+            "ten_chuong": "Chương 3",
+            "ma_muc_do": 4,
+            "ten_muc_do": "Vận dụng cao",
+            "clo": "CLO4",
+            "loai_cau": "ESSAY",
+            "noi_dung": "Viết truy vấn SQL thống kê mượn quá hạn.",
+            "dap_an": {"loai_cau": "ESSAY", "dap_an_dung": "HD Câu SQL quá hạn."},
+            "ma_cau_cha": 400,
+            "thu_tu_y": 2,
+            "noi_dung_cha": "Cho bài toán quản lý thư viện số UNETI.",
+            "loai_nhom": "GROUP_ESSAY",
+            "kieu_hien_thi": "chum",
+        },
+    ]
+
+    cac_cau = routes_m3._dung_cau_hoi_tu_db(ds_db, "DSA")
+    assert cac_cau[1].kieu_hien_thi == ""
+    assert cac_cau[3].kieu_hien_thi == "chum"
+    assert cac_cau[4].kieu_hien_thi == "chum"
+
+    de_bytes = exam_export.xuat_de_thi_docx(cac_cau, tieu_de="Đề hỗn hợp", ma_mon_hoc="DSA", ma_de="101")
+    text_de = _trich_van_ban_doc_va_bang(Document(io.BytesIO(de_bytes)))
+    # Tự luận nhiều ý vẫn gộp dưới Câu 2 -> a), b)
+    assert "Câu 2 (3 điểm): Cho mảng A = [5, 2, 9]. Thực hiện:" in text_de
+    assert "a) (1.5 điểm) Mô phỏng QuickSort." in text_de
+    assert "b) (1.5 điểm) Đánh giá độ phức tạp." in text_de
+    # Tự luận chùm in đoạn dẫn ngữ liệu + đánh số độc lập Câu 3, Câu 4
+    assert "Dùng ngữ liệu sau cho các câu 3–4:" in text_de
+    assert "Cho bài toán quản lý thư viện số UNETI." in text_de
+    assert "Câu 3 (2.5 điểm): Thiết kế lược đồ quan hệ chuẩn 3NF." in text_de
+    assert "Câu 4 (2.5 điểm): Viết truy vấn SQL thống kê mượn quá hạn." in text_de
+
+    da_bytes = exam_export.xuat_dap_an_docx(cac_cau, tieu_de="Đề hỗn hợp", ma_mon_hoc="DSA", ma_de="101")
+    text_da = "\n".join(p.text for p in Document(io.BytesIO(da_bytes)).paragraphs)
+    assert "Câu 2 (3 điểm):" in text_da
+    assert "a) (1.5 điểm): HD a QuickSort." in text_da
+    assert "b) (1.5 điểm): HD b O(n log n)." in text_da
+    assert "Câu 3 (2.5 điểm): HD Câu 3NF." in text_da
+    assert "Câu 4 (2.5 điểm): HD Câu SQL quá hạn." in text_da
+
+
+def test_xuat_docx_gom_y_con_cung_cha_khi_xen_ke_va_lech_thu_tu() -> None:
+    cac_cau_lech = [
+        {
+            "thu_tu": 1,
+            "ma_cau_hoi": 502,
+            "loai_cau": "ESSAY",
+            "noi_dung": "Đánh giá độ phức tạp.",
+            "dap_an_dung": "O(n log n).",
+            "diem": 2.0,
+            "ma_cau_cha": 500,
+            "thu_tu_y": 2,
+            "noi_dung_cha": "Cho mảng A = [5, 2, 9]. Thực hiện:",
+            "loai_nhom": "GROUP_ESSAY",
+        },
+        {
+            "thu_tu": 2,
+            "ma_cau_hoi": 600,
+            "loai_cau": "ESSAY",
+            "noi_dung": "Phân biệt ngăn xếp và hàng đợi.",
+            "dap_an_dung": "LIFO và FIFO.",
+            "diem": 6.0,
+            "ma_cau_cha": "khong_hop_le",
+        },
+        {
+            "thu_tu": 3,
+            "ma_cau_hoi": 501,
+            "loai_cau": "ESSAY",
+            "noi_dung": "Mô phỏng QuickSort.",
+            "dap_an_dung": "Chọn chốt và phân hoạch.",
+            "diem": 2.0,
+            "ma_cau_cha": "500",
+            "thu_tu_y": 1,
+            "noi_dung_cha": "Cho mảng A = [5, 2, 9]. Thực hiện:",
+            "loai_nhom": "GROUP_ESSAY",
+        },
+    ]
+
+    de_bytes = exam_export.xuat_de_thi_docx(
+        cac_cau_lech, tieu_de="Đề gom nhóm lệch", ma_mon_hoc="DSA", ma_de="102"
+    )
+    text_de = "\n".join(p.text for p in Document(io.BytesIO(de_bytes)).paragraphs)
+    assert text_de.count("Cho mảng A = [5, 2, 9]. Thực hiện:") == 1
+    assert "Câu 1 (4 điểm): Cho mảng A = [5, 2, 9]. Thực hiện:" in text_de
+    assert "a) (2 điểm) Mô phỏng QuickSort." in text_de
+    assert "b) (2 điểm) Đánh giá độ phức tạp." in text_de
+    assert "Câu 2 (6 điểm): Phân biệt ngăn xếp và hàng đợi." in text_de
+    assert text_de.index("a) (2 điểm) Mô phỏng QuickSort.") < text_de.index(
+        "b) (2 điểm) Đánh giá độ phức tạp."
+    )
+
+
+def test_phan_biet_het_ngan_sach_va_vo_nghiem(monkeypatch: pytest.MonkeyPatch) -> None:
+    from core.exam_generation import question_gen, solver
+
+    uv = _tao_ung_vien(4)
+    ma_tran = kiem_tra_ma_tran(
+        MaTranDeThi(ma_mon_hoc="DSA", tieu_de="Đề test ngân sách", tong_so_cau=2, seed=42)
+    )
+
+    # 1. Trực tiếp trên solver: chạm ngân sách bước (het_ngan_sach=True) vs vô nghiệm thật (False)
+    tt_het: dict[str, bool] = {}
+    assert (
+        solver.giai_chon_cau(uv, {}, ma_tran, 42, max_buoc=0, trang_thai_dung=tt_het)
+        is None
+    )
+    assert tt_het["het_ngan_sach"] is True
+
+    xung_dot_day_du = {
+        u["ma_cau_hoi"]: {
+            v["ma_cau_hoi"] for v in uv if v["ma_cau_hoi"] != u["ma_cau_hoi"]
+        }
+        for u in uv
+    }
+    tt_vo: dict[str, bool] = {}
+    assert (
+        solver.giai_chon_cau(
+            uv, xung_dot_day_du, ma_tran, 42, trang_thai_dung=tt_vo
+        )
+        is None
+    )
+    assert tt_vo["het_ngan_sach"] is False
+
+    # 2. Qua sinh_de_tu_dong: vô nghiệm thật báo thông điệp không tìm được tổ hợp
+    cac_cap_xung_dot = [
+        (uv[i]["ma_cau_hoi"], uv[j]["ma_cau_hoi"], 0.92)
+        for i in range(len(uv))
+        for j in range(i + 1, len(uv))
+    ]
+    pt_vo = PhuThuocSinhDe(
+        lay_ung_vien=lambda *_a, **_kw: uv,
+        lay_cap_xung_dot=lambda *_a, **_kw: cac_cap_xung_dot,
+    )
+    kq_vo = sinh_de_tu_dong(ma_tran, phu_thuoc=pt_vo)
+    assert kq_vo.kha_thi is False
+    assert "Không tìm được tổ hợp câu hỏi" in kq_vo.loi_kha_thi[0]
+    assert "Hết thời gian" not in kq_vo.loi_kha_thi[0]
+
+    # 3. Qua sinh_de_tu_dong: chạm ngân sách duyệt báo thông điệp hết thời gian/ngân sách
+    giai_goc = solver.giai_chon_cau
+
+    def _giai_het_buoc(
+        ung_vien_arg: list[dict[str, Any]],
+        xung_dot_arg: dict[int, set[int]],
+        ma_tran_arg: MaTranDeThi,
+        seed_arg: int,
+        *,
+        trang_thai_dung: dict[str, bool] | None = None,
+    ) -> list[dict[str, Any]] | None:
+        return giai_goc(
+            ung_vien_arg,
+            xung_dot_arg,
+            ma_tran_arg,
+            seed_arg,
+            max_buoc=0,
+            trang_thai_dung=trang_thai_dung,
+        )
+
+    monkeypatch.setattr(question_gen, "giai_chon_cau", _giai_het_buoc)
+    pt_het = PhuThuocSinhDe(
+        lay_ung_vien=lambda *_a, **_kw: uv,
+        lay_cap_xung_dot=lambda *_a, **_kw: [],
+    )
+    kq_het = sinh_de_tu_dong(ma_tran, phu_thuoc=pt_het)
+    assert kq_het.kha_thi is False
+    assert "Hết thời gian/ngân sách tìm kiếm" in kq_het.loi_kha_thi[0]
+
+
+def test_xuat_word_khung_ngu_lieu_cau_chum_bang_1_o_cant_split_va_giu_code() -> None:
+    from docx.oxml.ns import qn
+
+    de_dan_code = "Cho đoạn mã Python sau:\ndef tim_kiem(a, x):\n    for i, v in enumerate(a):\n        if v == x:\n            return i\n    return -1"
+    cac_cau = [
+        {
+            "thu_tu": 1,
+            "diem": 2.5,
+            "ma_cau_hoi": 201,
+            "loai_cau": "MCQ",
+            "noi_dung": "Độ phức tạp xấu nhất là gì?",
+            "lua_chon": {"A": "O(1)", "B": "O(log n)", "C": "O(n)", "D": "O(n^2)"},
+            "dap_an_dung": "C",
+            "ma_cau_cha": 200,
+            "thu_tu_y": 1,
+            "noi_dung_cha": de_dan_code,
+            "loai_nhom": "GROUP_MCQ",
+        },
+        {
+            "thu_tu": 2,
+            "diem": 2.5,
+            "ma_cau_hoi": 202,
+            "loai_cau": "MCQ",
+            "noi_dung": "Hàm trả về gì nếu không tìm thấy?",
+            "lua_chon": {"A": "0", "B": "-1", "C": "None", "D": "False"},
+            "dap_an_dung": "B",
+            "ma_cau_cha": 200,
+            "thu_tu_y": 2,
+            "noi_dung_cha": de_dan_code,
+            "loai_nhom": "GROUP_MCQ",
+        },
+        {
+            "thu_tu": 3,
+            "diem": 5.0,
+            "ma_cau_hoi": 301,
+            "loai_cau": "ESSAY",
+            "noi_dung": "Đề xuất cách tối ưu nếu mảng đã sắp xếp.",
+            "dap_an_dung": "Dùng tìm kiếm nhị phân.",
+            "ma_cau_cha": 300,
+            "thu_tu_y": 1,
+            "noi_dung_cha": "Tình huống hệ thống quản lý thư viện UNETI:\n    - Bảng SACH(MaSach, TenSach)\n    - Bảng MUON(MaSV, MaSach)",
+            "loai_nhom": "GROUP_ESSAY",
+            "kieu_hien_thi": "chum",
+        },
+    ]
+
+    raw_de = exam_export.xuat_de_thi_docx(
+        cac_cau, tieu_de="Đề chùm", ma_mon_hoc="DSA", ma_de="101"
+    )
+    doc = Document(io.BytesIO(raw_de))
+
+    # Bảng 0: tiêu đề UNETI, Bảng 1..2: 2 khung ngữ liệu (1x1), Bảng 3: chữ ký
+    khung_ngu_lieu = [
+        t for t in doc.tables if len(t.rows) == 1 and len(t.columns) == 1
+    ]
+    assert len(khung_ngu_lieu) == 2
+
+    for bang in khung_ngu_lieu:
+        row = bang.rows[0]
+        cell = row.cells[0]
+        # Chống cắt đôi qua trang
+        tr_pr = row._tr.find(qn("w:trPr"))
+        assert tr_pr is not None and tr_pr.find(qn("w:cantSplit")) is not None
+        # Nền xám nhạt F3F4F6
+        tc_pr = cell._tc.find(qn("w:tcPr"))
+        assert tc_pr is not None
+        shd = tc_pr.find(qn("w:shd"))
+        assert shd is not None and shd.get(qn("w:fill")) == "F3F4F6"
+        # Viền trái đậm 18..24, viền ngoài mảnh
+        borders = bang._tbl.tblPr.find(qn("w:tblBorders"))
+        assert borders is not None
+        left_b = borders.find(qn("w:left"))
+        assert left_b is not None and left_b.get(qn("w:val")) == "single"
+        assert 18 <= int(left_b.get(qn("w:sz") or "0")) <= 24
+        # Padding ô
+        assert tc_pr.find(qn("w:tcMar")) is not None
+        # Tiêu đề in đậm, đứng (không nghiêng)
+        p_tieu_de = cell.paragraphs[0]
+        assert p_tieu_de.text.startswith("Dùng ngữ liệu sau cho ")
+        assert all(r.bold is True and not r.italic for r in p_tieu_de.runs)
+
+    # Giữ nguyên xuống dòng & thụt lề code
+    o_mcq = khung_ngu_lieu[0].rows[0].cells[0]
+    assert "Dùng ngữ liệu sau cho các câu 1–2:" in o_mcq.paragraphs[0].text
+    assert "    for i, v in enumerate(a):\n        if v == x:" in o_mcq.paragraphs[1].text
+
+    o_essay = khung_ngu_lieu[1].rows[0].cells[0]
+    assert "Dùng ngữ liệu sau cho câu 3:" in o_essay.paragraphs[0].text
+    assert "    - Bảng SACH(MaSach, TenSach)" in o_essay.paragraphs[1].text
+
+
+def test_xuat_dap_an_mcq_hon_10_cau_chia_bang_ngang_diem_deu() -> None:
+    from docx.enum.table import WD_ALIGN_VERTICAL, WD_TABLE_ALIGNMENT
+    from docx.enum.text import WD_ALIGN_PARAGRAPH
+    from docx.oxml.ns import qn
+
+    ds_dap_an = ["A", "B", "C", "D"]
+    cac_cau = [
+        {
+            "thu_tu": i,
+            "loai_cau": "MCQ",
+            "noi_dung": f"Câu hỏi trắc nghiệm số {i}",
+            "lua_chon": {"A": "1", "B": "2", "C": "3", "D": "4"},
+            "dap_an_dung": ds_dap_an[(i - 1) % 4],
+            "diem": 0.5,
+        }
+        for i in range(1, 15)
+    ]
+
+    raw_da = exam_export.xuat_dap_an_docx(
+        cac_cau, tieu_de="Đề 14 câu MCQ", ma_mon_hoc="DSA", ma_de="101"
+    )
+    doc_da = Document(io.BytesIO(raw_da))
+
+    p_muc = next(p for p in doc_da.paragraphs if p.text.strip() == "I. BẢNG ĐÁP ÁN TRẮC NGHIỆM")
+    assert p_muc.paragraph_format.keep_with_next is True
+
+    p_chu_thich = next(
+        p for p in doc_da.paragraphs if "Mỗi câu trắc nghiệm đúng được 0,5 điểm" in p.text
+    )
+    assert p_chu_thich.paragraph_format.keep_with_next is True
+    assert all(r.italic is True for r in p_chu_thich.runs)
+
+    # Bảng 0: tiêu đề UNETI, Bảng 1..2: 2 bảng đáp án MCQ, Bảng 3: khung chữ ký
+    assert len(doc_da.tables) == 4
+    bang_1, bang_2 = doc_da.tables[1], doc_da.tables[2]
+
+    # Bảng 1: 10 câu (2 hàng x 11 cột), không thừa ô trống
+    assert len(bang_1.rows) == 2 and len(bang_1.columns) == 11
+    assert [c.text.strip() for c in bang_1.rows[0].cells] == ["Câu"] + [str(i) for i in range(1, 11)]
+    assert [c.text.strip() for c in bang_1.rows[1].cells] == ["Đáp án"] + [
+        ds_dap_an[(i - 1) % 4] for i in range(1, 11)
+    ]
+
+    # Bảng 2: 4 câu còn lại (2 hàng x 5 cột), không thừa ô trống
+    assert len(bang_2.rows) == 2 and len(bang_2.columns) == 5
+    assert [c.text.strip() for c in bang_2.rows[0].cells] == ["Câu", "11", "12", "13", "14"]
+    assert [c.text.strip() for c in bang_2.rows[1].cells] == ["Đáp án", "C", "D", "A", "B"]
+
+    # Kiểm tra độ rộng cố định, căn giữa, viền, cantSplit, nền xám F3F4F6, tcMar
+    dxa_nhan = round(2.2 * 1440 / 2.54)
+    dxa_cau = round(1.5 * 1440 / 2.54)
+    for bang, so_cau in ((bang_1, 10), (bang_2, 4)):
+        assert bang.alignment == WD_TABLE_ALIGNMENT.CENTER
+        tbl_pr = bang._tbl.tblPr
+        assert tbl_pr.find(qn("w:tblLayout")).get(qn("w:type")) == "fixed"
+        assert int(tbl_pr.find(qn("w:tblW")).get(qn("w:w"))) == dxa_nhan + so_cau * dxa_cau
+
+        borders = tbl_pr.find(qn("w:tblBorders"))
+        assert borders is not None
+        for canh in ("top", "left", "bottom", "right", "insideH", "insideV"):
+            el = borders.find(qn(f"w:{canh}"))
+            assert el is not None and el.get(qn("w:val")) == "single" and el.get(qn("w:sz")) == "4"
+
+        for r_idx, row in enumerate(bang.rows):
+            tr_pr = row._tr.find(qn("w:trPr"))
+            assert tr_pr is not None and tr_pr.find(qn("w:cantSplit")) is not None
+            for c_idx, cell in enumerate(row.cells):
+                assert cell.vertical_alignment == WD_ALIGN_VERTICAL.CENTER
+                assert cell.paragraphs[0].alignment == WD_ALIGN_PARAGRAPH.CENTER
+                assert all(r.bold is True for r in cell.paragraphs[0].runs)
+
+                tc_pr = cell._tc.find(qn("w:tcPr"))
+                assert tc_pr is not None
+                tc_w = tc_pr.find(qn("w:tcW"))
+                assert int(tc_w.get(qn("w:w"))) == (dxa_nhan if c_idx == 0 else dxa_cau)
+
+                tc_mar = tc_pr.find(qn("w:tcMar"))
+                assert tc_mar is not None
+                assert tc_mar.find(qn("w:top")).get(qn("w:w")) == "90"
+                assert tc_mar.find(qn("w:bottom")).get(qn("w:w")) == "90"
+
+                shd = tc_pr.find(qn("w:shd"))
+                if r_idx == 0 or c_idx == 0:
+                    assert shd is not None and shd.get(qn("w:fill")) == "F3F4F6"
+                else:
+                    assert shd is None
+
+
+def test_xuat_dap_an_mcq_diem_khong_deu_hien_hang_diem() -> None:
+    from docx.oxml.ns import qn
+
+    cac_cau = [
+        {
+            "thu_tu": 1,
+            "loai_cau": "MCQ",
+            "noi_dung": "Câu 1",
+            "lua_chon": {"A": "1", "B": "2", "C": "3", "D": "4"},
+            "dap_an_dung": "A",
+            "diem": 0.5,
+        },
+        {
+            "thu_tu": 2,
+            "loai_cau": "MCQ",
+            "noi_dung": "Câu 2",
+            "lua_chon": {"A": "1", "B": "2", "C": "3", "D": "4"},
+            "dap_an_dung": "B",
+            "diem": 1.0,
+        },
+        {
+            "thu_tu": 3,
+            "loai_cau": "MCQ",
+            "noi_dung": "Câu 3",
+            "lua_chon": {"A": "1", "B": "2", "C": "3", "D": "4"},
+            "dap_an_dung": "C",
+            "diem": 1.5,
+        },
+        {
+            "thu_tu": 4,
+            "loai_cau": "MCQ",
+            "noi_dung": "Câu 4",
+            "lua_chon": {"A": "1", "B": "2", "C": "3", "D": "4"},
+            "dap_an_dung": "D",
+            "diem": 2.0,
+        },
+    ]
+
+    raw_da = exam_export.xuat_dap_an_docx(
+        cac_cau, tieu_de="Đề MCQ lệch điểm", ma_mon_hoc="DSA", ma_de="102"
+    )
+    doc_da = Document(io.BytesIO(raw_da))
+
+    toan_van = "\n".join(p.text for p in doc_da.paragraphs)
+    assert "Mỗi câu trắc nghiệm đúng được" not in toan_van
+    p_muc = next(p for p in doc_da.paragraphs if p.text.strip() == "I. BẢNG ĐÁP ÁN TRẮC NGHIỆM")
+    assert p_muc.paragraph_format.keep_with_next is True
+
+    bang_mcq = doc_da.tables[1]
+    assert len(bang_mcq.rows) == 3 and len(bang_mcq.columns) == 5
+    assert [c.text.strip() for c in bang_mcq.rows[0].cells] == ["Câu", "1", "2", "3", "4"]
+    assert [c.text.strip() for c in bang_mcq.rows[1].cells] == ["Đáp án", "A", "B", "C", "D"]
+    assert [c.text.strip() for c in bang_mcq.rows[2].cells] == ["Điểm", "0,5", "1", "1,5", "2"]
+
+    for r_idx, row in enumerate(bang_mcq.rows):
+        assert row._tr.find(qn("w:trPr")).find(qn("w:cantSplit")) is not None
+        o_nhan = row.cells[0]
+        shd_nhan = o_nhan._tc.find(qn("w:tcPr")).find(qn("w:shd"))
+        assert shd_nhan is not None and shd_nhan.get(qn("w:fill")) == "F3F4F6"
+        assert all(r.bold is True for r in o_nhan.paragraphs[0].runs)
+        if r_idx == 2:
+            for cell in row.cells[1:]:
+                assert cell._tc.find(qn("w:tcPr")).find(qn("w:shd")) is None
+                assert all(not r.bold for r in cell.paragraphs[0].runs)
+
+
+def test_db_get_exam_candidates_loai_tru_ca_khoi_va_nhom_nguyen_ven(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from collections.abc import Iterator
+    from contextlib import contextmanager
+
+    from core import db
+
+    calls: list[tuple[str, Any]] = []
+
+    class _Cur:
+        def execute(self, sql: str, params: Any = None) -> None:
+            calls.append((sql, params))
+
+        def fetchall(self) -> list[Any]:
+            return []
+
+    @contextmanager
+    def _ctx() -> Iterator[_Cur]:
+        yield _Cur()
+
+    monkeypatch.setattr(db, "_db_cursor", _ctx)
+
+    db.get_exam_candidates("DSA", exclude_last_n_exams=2)
+    sql, params = calls[0]
+    assert "(ch.ma_cau_cha IS NULL OR cha.trang_thai = TRUE)" in sql
+    assert "ch_dung.ma_cau_cha = ch.ma_cau_cha" in sql
+    assert "con_all.ma_cau_cha = uv.ma_cau_cha" in sql
+    assert "con_all.trang_thai = TRUE" in sql
+    assert params == ["DSA", "DSA", 2]
+
+
+def test_xuat_dap_an_dong_bo_group_mcq_xen_ke_la_chum_va_bo_hop_rong() -> None:
+    # GROUP_MCQ (cha=700) gửi vào không liền kề và ngược thu_tu_y (ý 2 đứng đầu, câu đơn ở giữa, ý 1 ở cuối)
+    cac_cau_lech_mcq = [
+        {
+            "thu_tu": 1,
+            "ma_cau_hoi": 702,
+            "loai_cau": "MCQ",
+            "noi_dung": "Câu con 2 của chùm 700",
+            "lua_chon": {"A": "A2", "B": "B2", "C": "C2", "D": "D2"},
+            "dap_an_dung": "C",
+            "diem": 2.0,
+            "ma_cau_cha": 700,
+            "thu_tu_y": 2,
+            "noi_dung_cha": "Ngữ liệu chùm MCQ 700.",
+            "loai_nhom": "GROUP_MCQ",
+        },
+        {
+            "thu_tu": 2,
+            "ma_cau_hoi": 800,
+            "loai_cau": "MCQ",
+            "noi_dung": "Câu MCQ đơn xen giữa",
+            "lua_chon": {"A": "A0", "B": "B0", "C": "C0", "D": "D0"},
+            "dap_an_dung": "D",
+            "diem": 3.0,
+        },
+        {
+            "thu_tu": 3,
+            "ma_cau_hoi": 701,
+            "loai_cau": "MCQ",
+            "noi_dung": "Câu con 1 của chùm 700",
+            "lua_chon": {"A": "A1", "B": "B1", "C": "C1", "D": "D1"},
+            "dap_an_dung": "A",
+            "diem": 1.0,
+            "ma_cau_cha": 700,
+            "thu_tu_y": 1,
+            "noi_dung_cha": "Ngữ liệu chùm MCQ 700.",
+            "loai_nhom": "GROUP_MCQ",
+        },
+        # GROUP_ESSAY có noi_dung_cha rỗng và kieu_hien_thi='chum' chỉ nằm ở ý thứ 2 -> không vẽ hộp rỗng
+        {
+            "thu_tu": 4,
+            "ma_cau_hoi": 901,
+            "loai_cau": "ESSAY",
+            "noi_dung": "Câu tự luận chùm ý 1",
+            "dap_an_dung": "HD chùm 1",
+            "diem": 2.0,
+            "ma_cau_cha": 900,
+            "thu_tu_y": 1,
+            "noi_dung_cha": "   ",
+            "kieu_hien_thi": "",
+        },
+        {
+            "thu_tu": 5,
+            "ma_cau_hoi": 902,
+            "loai_cau": "ESSAY",
+            "noi_dung": "Câu tự luận chùm ý 2",
+            "dap_an_dung": "HD chùm 2",
+            "diem": 2.0,
+            "ma_cau_cha": 900,
+            "thu_tu_y": 2,
+            "noi_dung_cha": "   ",
+            "kieu_hien_thi": "chum",
+        },
+    ]
+
+    doc_de = Document(io.BytesIO(exam_export.xuat_de_thi_docx(cac_cau_lech_mcq, ma_mon_hoc="DSA")))
+    text_de = _trich_van_ban_doc_va_bang(doc_de)
+    # Tờ đề gom nhóm 700 về đầu và sắp ý 1 (Câu 1) -> ý 2 (Câu 2) -> câu đơn 800 (Câu 3)
+    assert "Câu 1 (1 điểm): Câu con 1 của chùm 700" in text_de
+    assert "Câu 2 (2 điểm): Câu con 2 của chùm 700" in text_de
+    assert "Câu 3 (3 điểm): Câu MCQ đơn xen giữa" in text_de
+    # Nhóm 900 nhận diện là tự luận chùm (Câu 4, Câu 5) nhưng bỏ qua hộp ngữ liệu rỗng -> chỉ có 1 hộp 1x1 của nhóm 700
+    assert "Câu 4 (2 điểm): Câu tự luận chùm ý 1" in text_de
+    assert "Câu 5 (2 điểm): Câu tự luận chùm ý 2" in text_de
+    khung_1x1 = [t for t in doc_de.tables if len(t.rows) == 1 and len(t.columns) == 1]
+    assert len(khung_1x1) == 1
+
+    doc_da = Document(io.BytesIO(exam_export.xuat_dap_an_docx(cac_cau_lech_mcq, ma_mon_hoc="DSA")))
+    bang_mcq = doc_da.tables[1]
+    # Bảng đáp án MCQ phải khớp chính xác thứ tự Câu 1 -> A (1đ), Câu 2 -> C (2đ), Câu 3 -> D (3đ)
+    assert [c.text.strip() for c in bang_mcq.rows[0].cells] == ["Câu", "1", "2", "3"]
+    assert [c.text.strip() for c in bang_mcq.rows[1].cells] == ["Đáp án", "A", "C", "D"]
+    assert [c.text.strip() for c in bang_mcq.rows[2].cells] == ["Điểm", "1", "2", "3"]
+
+
+def test_xuat_de_truoc_schema_zip_khong_can_cac_cau_va_chan_cac_ma_de_sai() -> None:
+    from pydantic import ValidationError
+
+    # Tái sử dụng hằng số mặc định từ exam_export
+    req_zip = XuatDeTruocRequest.model_validate(
+        {
+            "loai": "zip",
+            "ma_mon_hoc": "DSA",
+            "cac_ma_de": [
+                {
+                    "ma_de": "101",
+                    "cac_cau": [
+                        {
+                            "thu_tu": 1,
+                            "loai_cau": "ESSAY",
+                            "noi_dung": "Stack là gì?",
+                            "dap_an_dung": "LIFO",
+                            "diem": 10.0,
+                        }
+                    ],
+                }
+            ],
+        }
+    )
+    assert req_zip.cac_cau == []
+    assert req_zip.ten_truong == exam_export.TEN_TRUONG_MAC_DINH
+    assert req_zip.ten_khoa == exam_export.TEN_KHOA_MAC_DINH
+
+    res = routes_m3.xuat_de_xem_truoc(req_zip)
+    with zipfile.ZipFile(io.BytesIO(res.body)) as zf:
+        assert len(zf.namelist()) == 2
+
+    # Chặn cấu trúc cac_ma_de sai kiểu (trước đây gây TypeError -> 500) hoặc rỗng hoặc > 20 mã
+    with pytest.raises(ValidationError):
+        XuatDeTruocRequest.model_validate(
+            {"loai": "zip", "cac_ma_de": [{"ma_de": "101", "cac_cau": 123}]}
+        )
+    with pytest.raises(ValidationError):
+        XuatDeTruocRequest.model_validate(
+            {"loai": "zip", "cac_ma_de": [{"ma_de": "101", "cac_cau": []}]}
+        )
+    with pytest.raises(ValidationError):
+        XuatDeTruocRequest.model_validate(
+            {
+                "loai": "zip",
+                "cac_ma_de": [
+                    {"ma_de": str(100 + i), "cac_cau": [{"noi_dung": "Q"}]}
+                    for i in range(21)
+                ],
+            }
+        )
+
+
+
+
 

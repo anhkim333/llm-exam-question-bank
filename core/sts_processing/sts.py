@@ -1,12 +1,17 @@
 from __future__ import annotations
 
 import logging
+import math
 from collections.abc import Callable
 from dataclasses import asdict, dataclass, field
 from typing import Any
 
-from core.clean import clean_question, ghep_ngu_canh_cau_con, tao_ma_bam
-from core.sts_processing.sts_rules import canh_bao_dap_an_mcq, kiem_tra_bay
+from core.clean import clean_question, ghep_ngu_canh_cau_con, gop_mot_dong, tao_ma_bam
+from core.sts_processing.sts_rules import (
+    canh_bao_dap_an_mcq,
+    canh_bao_ngu_canh_cha,
+    kiem_tra_bay,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -114,6 +119,7 @@ class PhuThuoc:
     tim_top_k: Callable[..., list[dict[str, Any]]]
     ghi_log_trung: Callable[..., int]
     ten_model: str | None = None
+    cau_hoi_ton_tai: Callable[[int], bool] | None = None
 
 
 def tao_phu_thuoc_that() -> PhuThuoc:
@@ -125,11 +131,35 @@ def tao_phu_thuoc_that() -> PhuThuoc:
         tim_top_k=db.search_top_k,
         ghi_log_trung=db.insert_duplicate_log,
         ten_model=embed.MODEL_NAME,
+        cau_hoi_ton_tai=db.question_exists,
     )
+
+
+def _xac_dinh_ma_goc_ghi_log(
+    pt: PhuThuoc, ma_cau_hoi_bo_qua: int | None
+) -> int | None:
+    if ma_cau_hoi_bo_qua is None:
+        return None
+    ma_goc = int(ma_cau_hoi_bo_qua)
+    if pt.cau_hoi_ton_tai is not None and not pt.cau_hoi_ton_tai(ma_goc):
+        return None
+    return ma_goc
 
 
 def _ep_cosine(diem: float) -> float:
     return max(-1.0, min(1.0, float(diem)))
+
+
+def _tinh_cosine_hai_vector(vec_a: Any, vec_b: Any) -> float:
+    a = [float(x) for x in vec_a]
+    b = [float(x) for x in vec_b]
+    if not a or len(a) != len(b):
+        return 0.0
+    norm_a = math.sqrt(sum(x * x for x in a))
+    norm_b = math.sqrt(sum(x * x for x in b))
+    if norm_a <= 0.0 or norm_b <= 0.0:
+        return 0.0
+    return _ep_cosine(sum(x * y for x, y in zip(a, b)) / (norm_a * norm_b))
 
 
 def kiem_tra_nguong(nguong_trung: float, nguong_nghi_trung: float) -> None:
@@ -170,10 +200,15 @@ def danh_gia_ung_vien(
     *,
     ma_mon_hoc: str = "",
     dap_an_dung_moi: str = "",
+    noi_dung_cha_moi: str = "",
 ) -> UngVien:
     diem = _ep_cosine(ung_vien_tho["diem_tuong_dong"])
     ket_luan_tho = phan_loai(diem, nguong_trung, nguong_nghi_trung)
     ly_do = kiem_tra_bay(cau_moi, ung_vien_tho["noi_dung"]) if ket_luan_tho != MOI else []
+    if ket_luan_tho != MOI and noi_dung_cha_moi:
+        ly_do = ly_do + canh_bao_ngu_canh_cha(
+            noi_dung_cha_moi, str(ung_vien_tho.get("noi_dung_cha") or "")
+        )
     if ket_luan_tho != MOI and dap_an_dung_moi:
         ly_do = ly_do + canh_bao_dap_an_mcq(
             dap_an_dung_moi, _lay_noi_dung_dap_an_mcq(ung_vien_tho.get("dap_an"))
@@ -244,24 +279,71 @@ def _tim_ung_vien(
     ma_cau_hoi_bo_qua: int | None,
     dap_an_dung_moi: str = "",
     van_ban_ma_hoa: str | None = None,
+    *,
+    ma_cau_cha_bo_qua: int | None = None,
+    noi_dung_cha_moi: str = "",
 ) -> list[UngVien]:
-    vector = pt.ma_hoa(van_ban_ma_hoa if van_ban_ma_hoa is not None else cau_sach)
+    vector = pt.ma_hoa(
+        van_ban_ma_hoa if van_ban_ma_hoa is not None else gop_mot_dong(cau_sach)
+    )
     can_lay = top_k + (1 if ma_cau_hoi_bo_qua is not None else 0)
+    if ma_cau_cha_bo_qua is not None:
+        can_lay = max(can_lay, top_k * 2, top_k + 5)
+    elif noi_dung_cha_moi:
+        can_lay = max(can_lay, top_k * 3, 10)
     dong_tho = pt.tim_top_k(vector, ma_mon_hoc, top_k=can_lay, ten_model=pt.ten_model)
-    dong_tho = [
-        d for d in dong_tho if int(d["ma_cau_hoi"]) != ma_cau_hoi_bo_qua
-    ][:top_k]
-    return [
-        danh_gia_ung_vien(
-            cau_sach,
-            d,
-            nguong_trung,
-            nguong_nghi_trung,
-            ma_mon_hoc=ma_mon_hoc,
-            dap_an_dung_moi=dap_an_dung_moi,
+    dong_loc: list[dict[str, Any]] = []
+    gioi_han_loc = can_lay if noi_dung_cha_moi else top_k
+    for d in dong_tho:
+        if int(d["ma_cau_hoi"]) == ma_cau_hoi_bo_qua:
+            continue
+        if (
+            ma_cau_cha_bo_qua is not None
+            and d.get("ma_cau_cha") is not None
+            and int(d["ma_cau_cha"]) == ma_cau_cha_bo_qua
+        ):
+            continue
+        dong_loc.append(d)
+        if len(dong_loc) >= gioi_han_loc:
+            break
+
+    ma_bam_cha_moi = tao_ma_bam(noi_dung_cha_moi) if noi_dung_cha_moi else ""
+    ma_bam_con_moi = tao_ma_bam(cau_sach) if ma_bam_cha_moi else ""
+    vec_con_moi: Any = None
+    da_cham_lai = False
+
+    ket_qua: list[UngVien] = []
+    for d in dong_loc:
+        d_danh_gia = d
+        cha_kho = str(d.get("noi_dung_cha") or "").strip()
+        if (
+            ma_bam_cha_moi
+            and cha_kho
+            and tao_ma_bam(cha_kho) == ma_bam_cha_moi
+            and tao_ma_bam(str(d.get("noi_dung") or "")) != ma_bam_con_moi
+        ):
+            if vec_con_moi is None:
+                vec_con_moi = pt.ma_hoa(gop_mot_dong(cau_sach))
+            vec_con_kho = pt.ma_hoa(gop_mot_dong(str(d.get("noi_dung") or "")))
+            d_danh_gia = {
+                **d,
+                "diem_tuong_dong": _tinh_cosine_hai_vector(vec_con_moi, vec_con_kho),
+            }
+            da_cham_lai = True
+        ket_qua.append(
+            danh_gia_ung_vien(
+                cau_sach,
+                d_danh_gia,
+                nguong_trung,
+                nguong_nghi_trung,
+                ma_mon_hoc=ma_mon_hoc,
+                dap_an_dung_moi=dap_an_dung_moi,
+                noi_dung_cha_moi=noi_dung_cha_moi,
+            )
         )
-        for d in dong_tho
-    ]
+    if da_cham_lai or len(ket_qua) > top_k:
+        ket_qua.sort(key=lambda u: u.diem_cosine, reverse=True)
+    return ket_qua[:top_k]
 
 
 def kiem_tra_trung(
@@ -273,6 +355,7 @@ def kiem_tra_trung(
     nguong_nghi_trung: float = NGUONG_NGHI_TRUNG_MAC_DINH,
     ghi_log: bool = False,
     ma_cau_hoi_bo_qua: int | None = None,
+    ma_cau_cha_bo_qua: int | None = None,
     dap_an_dung_moi: str = "",
     noi_dung_cha: str = "",
     phu_thuoc: PhuThuoc | None = None,
@@ -284,16 +367,32 @@ def kiem_tra_trung(
 
     cau = clean_question(noi_dung_moi, dap_an_dung_moi)
     cau_sach = cau["clean_text"]
+    cha_sach = ""
     if noi_dung_cha and noi_dung_cha.strip():
         cha_sach = clean_question(noi_dung_cha)["clean_text"]
         van_ban_ngu_canh = ghep_ngu_canh_cau_con(cha_sach, cau_sach)
         ma_bam = tao_ma_bam(van_ban_ngu_canh, dap_an_dung_moi)
     else:
-        van_ban_ngu_canh = cau_sach
+        van_ban_ngu_canh = gop_mot_dong(cau_sach)
         ma_bam = cau["content_hash"]
 
-    cau_trung = pt.tim_theo_hash(ma_bam, ma_mon_hoc)
-    if cau_trung is not None and int(cau_trung["ma_cau_hoi"]) != ma_cau_hoi_bo_qua:
+    if ma_cau_cha_bo_qua is not None:
+        cau_trung = pt.tim_theo_hash(
+            ma_bam, ma_mon_hoc, ma_cau_hoi_bo_qua, ma_cau_cha_bo_qua
+        )
+    elif ma_cau_hoi_bo_qua is not None:
+        cau_trung = pt.tim_theo_hash(ma_bam, ma_mon_hoc, ma_cau_hoi_bo_qua)
+    else:
+        cau_trung = pt.tim_theo_hash(ma_bam, ma_mon_hoc)
+    if (
+        cau_trung is not None
+        and int(cau_trung["ma_cau_hoi"]) != ma_cau_hoi_bo_qua
+        and (
+            ma_cau_cha_bo_qua is None
+            or cau_trung.get("ma_cau_cha") is None
+            or int(cau_trung["ma_cau_cha"]) != ma_cau_cha_bo_qua
+        )
+    ):
         ket_qua = _ket_qua_tu_hash(cau_sach, cau_trung, ma_mon_hoc, dap_an_dung_moi)
         if ghi_log:
             ket_qua.ma_lich_su = pt.ghi_log_trung(
@@ -301,7 +400,7 @@ def kiem_tra_trung(
                 ma_cau_hoi_trung=int(cau_trung["ma_cau_hoi"]),
                 diem_tuong_dong=1.0,
                 thuat_toan_su_dung=ket_qua.thuat_toan,
-                ma_cau_hoi_goc=ma_cau_hoi_bo_qua,
+                ma_cau_hoi_goc=_xac_dinh_ma_goc_ghi_log(pt, ma_cau_hoi_bo_qua),
             )
         return ket_qua
 
@@ -315,6 +414,8 @@ def kiem_tra_trung(
         ma_cau_hoi_bo_qua,
         dap_an_dung_moi,
         van_ban_ma_hoa=van_ban_ngu_canh,
+        ma_cau_cha_bo_qua=ma_cau_cha_bo_qua,
+        noi_dung_cha_moi=cha_sach,
     )
     ket_luan = max(
         (u.ket_luan for u in ung_vien),
@@ -337,7 +438,7 @@ def kiem_tra_trung(
             ma_cau_hoi_trung=chinh.ma_cau_hoi,
             diem_tuong_dong=chinh.diem_cosine,
             thuat_toan_su_dung=thuat_toan,
-            ma_cau_hoi_goc=ma_cau_hoi_bo_qua,
+            ma_cau_hoi_goc=_xac_dinh_ma_goc_ghi_log(pt, ma_cau_hoi_bo_qua),
         )
     logger.info("kiem_tra_trung: ket_luan=%s, thuat_toan=%s", ket_luan, thuat_toan)
     return ket_qua

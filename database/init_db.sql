@@ -83,3 +83,8 @@ INSERT INTO muc_do_bloom (ma_muc_do, ten_muc_do, mo_ta) VALUES
     (2, 'Thông hiểu',    'Giải thích, so sánh, diễn đạt lại bằng lời của mình'),
     (3, 'Vận dụng',      'Áp dụng kiến thức để giải quyết bài toán cụ thể'),
     (4, 'Vận dụng cao',  'Phân tích, tổng hợp, tối ưu hóa tình huống phức tạp');
+
+INSERT INTO mon_hoc (ma_mon_hoc, ten_mon_hoc, mo_ta) VALUES
+    ('DSA',  'Cấu trúc dữ liệu và Giải thuật', 'Học phần cơ sở ngành CNTT'),
+    ('CSDL', 'Cơ sở dữ liệu',                 'Học phần cơ sở ngành CNTT')
+ON CONFLICT (ma_mon_hoc) DO NOTHING;

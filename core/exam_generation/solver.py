@@ -232,6 +232,8 @@ def giai_chon_cau(
     seed: int,
     max_buoc: int = SO_BUOC_DUYET_TOI_DA,
     timeout_giay: float | None = THOI_GIAN_GIAI_TOI_DA_GIAY,
+    *,
+    trang_thai_dung: dict[str, bool] | None = None,
 ) -> list[dict[str, Any]] | None:
     """Giải chọn tổ hợp khối ExamUnit cộng đúng tong_so_cau ý, thỏa ma trận & tránh xung đột khối."""
     cac_khoi = gom_thanh_khoi(ung_vien)
@@ -416,6 +418,9 @@ def giai_chon_cau(
             hop_le_tinh[idx] = True
         return False
 
-    if not _quay_lui(0):
+    thanh_cong = _quay_lui(0)
+    if trang_thai_dung is not None:
+        trang_thai_dung["het_ngan_sach"] = het_ngan_sach
+    if not thanh_cong:
         return None
     return [c for i in ket_qua_idx for c in ds[i].cac_cau]

@@ -18,9 +18,23 @@ MAX_TEN_CHUONG = 200
 DEFAULT_HNSW_EF_SEARCH = 100
 MAX_HNSW_EF_SEARCH = 1000
 _LOAI_CAU_CHA = ("GROUP_ESSAY", "GROUP_MCQ")
+_LOAI_CAU_LOC_HOP_LE = {
+    "MCQ",
+    "ESSAY",
+    "GROUP_MCQ",
+    "GROUP_ESSAY",
+    "GROUP_ESSAY_NHIEU_Y",
+    "GROUP_ESSAY_CHUM",
+}
 _DIEU_KIEN_KHONG_PHAI_CHA = (
     "UPPER(COALESCE(ch.dap_an->>'loai_cau', 'ESSAY')) NOT IN ('GROUP_ESSAY', 'GROUP_MCQ')"
 )
+
+
+def _escape_ilike(tu_khoa: str) -> str:
+    """Escape các ký tự đại diện của SQL ILIKE (\\, %, _) trước khi bọc %...%."""
+    da_thoat = tu_khoa.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+    return f"%{da_thoat}%"
 
 
 def _chuan_ma_mon(ma_mon_hoc: str | None) -> str:
@@ -113,10 +127,21 @@ def subject_exists(ma_mon_hoc: str) -> bool:
         return cur.fetchone() is not None
 
 
+def question_exists(ma_cau_hoi: int) -> bool:
+    """Kiểm tra ma_cau_hoi có tồn tại trong bảng cau_hoi hay không (phục vụ FK log STS)."""
+    ma_id = int(ma_cau_hoi)
+    if ma_id < 1:
+        return False
+    with _db_cursor() as cur:
+        cur.execute("SELECT 1 FROM cau_hoi WHERE ma_cau_hoi = %s", (ma_id,))
+        return cur.fetchone() is not None
+
+
 def find_by_hash(
     ma_bam: str,
     ma_mon_hoc: str | None = None,
     exclude_id: int | None = None,
+    exclude_parent_id: int | None = None,
 ) -> dict | None:
     """Tìm câu hỏi đang hoạt động trùng mã băm SHA-256 (lọc theo học phần nếu truyền)."""
     _validate_hash(ma_bam)
@@ -130,6 +155,9 @@ def find_by_hash(
     if exclude_id is not None:
         where_clauses.append("ch.ma_cau_hoi <> %s")
         params.append(int(exclude_id))
+    if exclude_parent_id is not None:
+        where_clauses.append("(ch.ma_cau_cha IS NULL OR ch.ma_cau_cha <> %s)")
+        params.append(int(exclude_parent_id))
 
     sql = f"""
         SELECT
@@ -272,7 +300,8 @@ def search_top_k(
             ch.ma_cau_cha,
             ch.thu_tu_y,
             COALESCE(cha.noi_dung, '') AS noi_dung_cha,
-            UPPER(COALESCE(cha.dap_an->>'loai_cau', '')) AS loai_nhom
+            UPPER(COALESCE(cha.dap_an->>'loai_cau', '')) AS loai_nhom,
+            LOWER(COALESCE(cha.dap_an->>'kieu_hien_thi', '')) AS kieu_hien_thi
         FROM cau_hoi ch
         JOIN chuong c ON ch.ma_chuong = c.ma_chuong
         LEFT JOIN muc_do_bloom b ON ch.ma_muc_do = b.ma_muc_do
@@ -304,6 +333,7 @@ def search_top_k(
             "thu_tu_y": int(r[11]) if len(r) > 11 and r[11] is not None else None,
             "noi_dung_cha": (r[12] or "") if len(r) > 12 else "",
             "loai_nhom": (r[13] or "") if len(r) > 13 else "",
+            "kieu_hien_thi": (r[14] or "") if len(r) > 14 else "",
         }
         for r in rows
     ]
@@ -365,7 +395,8 @@ def search_str_candidates(
             ch.ma_cau_cha,
             ch.thu_tu_y,
             COALESCE(cha.noi_dung, '') AS noi_dung_cha,
-            UPPER(COALESCE(cha.dap_an->>'loai_cau', '')) AS loai_nhom
+            UPPER(COALESCE(cha.dap_an->>'loai_cau', '')) AS loai_nhom,
+            LOWER(COALESCE(cha.dap_an->>'kieu_hien_thi', '')) AS kieu_hien_thi
         FROM cau_hoi ch
         JOIN chuong c ON ch.ma_chuong = c.ma_chuong
         LEFT JOIN mon_hoc m ON c.ma_mon_hoc = m.ma_mon_hoc
@@ -400,6 +431,7 @@ def search_str_candidates(
             "thu_tu_y": int(r[13]) if len(r) > 13 and r[13] is not None else None,
             "noi_dung_cha": (r[14] or "") if len(r) > 14 else "",
             "loai_nhom": (r[15] or "") if len(r) > 15 else "",
+            "kieu_hien_thi": (r[16] or "") if len(r) > 16 else "",
         }
         for r in rows
     ]
@@ -468,12 +500,7 @@ def _get_or_insert_chapter(
     return int(cur.fetchone()[0])
 
 
-def find_or_create_chapter(ma_mon_hoc: str, chuong: str | int) -> int:
-    """Tìm ma_chuong theo số thứ tự hoặc tên; nếu chưa có thì tự tạo mới trong học phần."""
-    ma_mon = _chuan_ma_mon(ma_mon_hoc)
-    if not ma_mon:
-        raise ValueError("Thiếu mã học phần.")
-
+def _chuan_ten_chuong_dau_vao(chuong: str | int) -> str:
     if isinstance(chuong, float) and chuong.is_integer():
         gt = str(int(chuong))
     else:
@@ -484,6 +511,73 @@ def find_or_create_chapter(ma_mon_hoc: str, chuong: str | int) -> int:
         raise ValueError(
             f"Tên chương vượt quá giới hạn {MAX_TEN_CHUONG} ký tự (nhận {len(gt)} ký tự)."
         )
+    return gt
+
+
+def _find_or_create_chapter_on_cursor(cur, ma_mon: str, chuong: str | int) -> int:
+    gt = _chuan_ten_chuong_dau_vao(chuong)
+    if gt.isascii() and gt.isdigit():
+        thu_tu = int(gt)
+        if not (1 <= thu_tu <= 2_147_483_647):
+            raise ValueError("Số thứ tự chương nằm ngoài giới hạn cho phép.")
+        return _get_or_insert_chapter(
+            cur, ma_mon, f"Chương {thu_tu}", thu_tu, khop_theo_thu_tu=True
+        )
+
+    cur.execute(
+        "SELECT COALESCE(MAX(thu_tu), 0) + 1 FROM chuong WHERE ma_mon_hoc = %s",
+        (ma_mon,),
+    )
+    thu_tu_moi = int(cur.fetchone()[0])
+    return _get_or_insert_chapter(
+        cur, ma_mon, gt, thu_tu_moi, khop_theo_thu_tu=False
+    )
+
+
+def find_or_create_chapter(ma_mon_hoc: str, chuong: str | int) -> int:
+    """Tìm ma_chuong theo số thứ tự hoặc tên; nếu chưa có thì tự tạo mới trong học phần."""
+    ma_mon = _chuan_ma_mon(ma_mon_hoc)
+    if not ma_mon:
+        raise ValueError("Thiếu mã học phần.")
+
+    gt = _chuan_ten_chuong_dau_vao(chuong)
+    with _db_cursor() as cur:
+        cur.execute("SELECT 1 FROM mon_hoc WHERE ma_mon_hoc = %s", (ma_mon,))
+        if cur.fetchone() is None:
+            raise ValueError(
+                f"Học phần '{ma_mon}' chưa tồn tại trong cơ sở dữ liệu. Hãy tạo học phần trước."
+            )
+        return _find_or_create_chapter_on_cursor(cur, ma_mon, gt)
+
+
+def insert_question_group(
+    ma_mon_hoc: str,
+    ban_ghi_cha: dict,
+    ds_con: list[dict],
+) -> dict:
+    """Lưu trọn gói dòng Cha và các ý Con trong 1 transaction PostgreSQL duy nhất (lỗi ý con -> rollback cả Cha)."""
+    ma_mon = _chuan_ma_mon(ma_mon_hoc)
+    if not ma_mon:
+        raise ValueError("Thiếu mã học phần.")
+    if not ds_con:
+        raise ValueError("Nhóm câu hỏi phải có ít nhất 1 ý con.")
+
+    _validate_hash(ban_ghi_cha["ma_bam"])
+    vecs_con: list[np.ndarray] = []
+    for con in ds_con:
+        _validate_hash(con["ma_bam"])
+        vecs_con.append(_validate_vector(con["vector"]))
+        if con.get("thu_tu_y") is not None and int(con["thu_tu_y"]) < 1:
+            raise ValueError("thu_tu_y phải lớn hơn hoặc bằng 1.")
+
+    sql_insert = """
+        INSERT INTO cau_hoi (
+            ma_chuong, ma_muc_do, noi_dung, dap_an,
+            ma_bam, vector_noi_dung, ten_model, ma_cau_cha, thu_tu_y, trang_thai
+        )
+        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, TRUE)
+        RETURNING ma_cau_hoi
+    """
 
     with _db_cursor() as cur:
         cur.execute("SELECT 1 FROM mon_hoc WHERE ma_mon_hoc = %s", (ma_mon,))
@@ -492,20 +586,67 @@ def find_or_create_chapter(ma_mon_hoc: str, chuong: str | int) -> int:
                 f"Học phần '{ma_mon}' chưa tồn tại trong cơ sở dữ liệu. Hãy tạo học phần trước."
             )
 
-        if gt.isdigit():
-            thu_tu = int(gt)
-            return _get_or_insert_chapter(
-                cur, ma_mon, f"Chương {thu_tu}", thu_tu, khop_theo_thu_tu=True
+        cache_chuong: dict[str, int] = {}
+
+        def _chuong_id(chuong_val: str | int) -> int:
+            khoa = str(chuong_val).strip().casefold()
+            if khoa not in cache_chuong:
+                cache_chuong[khoa] = _find_or_create_chapter_on_cursor(cur, ma_mon, chuong_val)
+            return cache_chuong[khoa]
+
+        ma_ch_cha = _chuong_id(ban_ghi_cha["chuong"])
+        cur.execute(
+            """
+            SELECT ch.ma_cau_hoi
+            FROM cau_hoi ch
+            WHERE ch.ma_chuong = %s AND ch.ma_bam = %s AND ch.trang_thai = TRUE
+            LIMIT 1
+            """,
+            (ma_ch_cha, ban_ghi_cha["ma_bam"]),
+        )
+        row_cha = cur.fetchone()
+        if row_cha is not None:
+            raise ValueError(
+                f"Đề dẫn Cha bị trùng mã băm với một nhóm câu hỏi đang hoạt động trong cùng chương (#{int(row_cha[0])})."
             )
 
         cur.execute(
-            "SELECT COALESCE(MAX(thu_tu), 0) + 1 FROM chuong WHERE ma_mon_hoc = %s",
-            (ma_mon,),
+            sql_insert,
+            (
+                ma_ch_cha,
+                int(ban_ghi_cha["ma_muc_do"]),
+                ban_ghi_cha["noi_dung"],
+                Json(ban_ghi_cha["dap_an"]),
+                ban_ghi_cha["ma_bam"],
+                None,
+                None,
+                None,
+                None,
+            ),
         )
-        thu_tu_moi = int(cur.fetchone()[0])
-        return _get_or_insert_chapter(
-            cur, ma_mon, gt, thu_tu_moi, khop_theo_thu_tu=False
-        )
+        ma_cau_cha = int(cur.fetchone()[0])
+
+        cac_ma_con: list[int] = []
+        for idx, (con, vec) in enumerate(zip(ds_con, vecs_con), start=1):
+            ma_ch_con = _chuong_id(con["chuong"])
+            thu_tu = int(con["thu_tu_y"]) if con.get("thu_tu_y") is not None else idx
+            cur.execute(
+                sql_insert,
+                (
+                    ma_ch_con,
+                    int(con["ma_muc_do"]),
+                    con["noi_dung"],
+                    Json(con["dap_an"]),
+                    con["ma_bam"],
+                    vec,
+                    con.get("ten_model"),
+                    ma_cau_cha,
+                    thu_tu,
+                ),
+            )
+            cac_ma_con.append(int(cur.fetchone()[0]))
+
+    return {"ma_cau_cha": ma_cau_cha, "cac_ma_con": cac_ma_con}
     
 def get_exam_candidates(
     ma_mon_hoc: str,
@@ -525,6 +666,7 @@ def get_exam_candidates(
         "ch.trang_thai = TRUE",
         "ch.vector_noi_dung IS NOT NULL",
         _DIEU_KIEN_KHONG_PHAI_CHA,
+        "(ch.ma_cau_cha IS NULL OR cha.trang_thai = TRUE)",
     ]
     params: list = [ma_mon]
 
@@ -535,8 +677,8 @@ def get_exam_candidates(
     if exclude_last_n_exams > 0:
         where_clauses.append(
             """
-            ch.ma_cau_hoi NOT IN (
-                SELECT ct.ma_cau_hoi
+            NOT EXISTS (
+                SELECT 1
                 FROM chi_tiet_de_thi ct
                 JOIN (
                     SELECT ma_de_thi
@@ -545,42 +687,79 @@ def get_exam_candidates(
                     ORDER BY ngay_tao DESC, ma_de_thi DESC
                     LIMIT %s
                 ) de_gan ON ct.ma_de_thi = de_gan.ma_de_thi
+                LEFT JOIN cau_hoi ch_dung ON ch_dung.ma_cau_hoi = ct.ma_cau_hoi
+                WHERE ct.ma_cau_hoi = ch.ma_cau_hoi
+                   OR (ch.ma_cau_cha IS NOT NULL AND ch_dung.ma_cau_cha = ch.ma_cau_cha)
             )
             """
         )
         params.extend([ma_mon, int(exclude_last_n_exams)])
 
     sql = f"""
+        WITH ung_vien_hop_le AS (
+            SELECT
+                ch.ma_cau_hoi,
+                c.ma_mon_hoc,
+                COALESCE(m.ten_mon_hoc, c.ma_mon_hoc) AS ten_mon_hoc,
+                ch.ma_chuong,
+                c.thu_tu AS thu_tu_chuong,
+                c.ten_chuong,
+                ch.ma_muc_do,
+                b.ten_muc_do,
+                COALESCE(ch.dap_an->>'clo', '') AS clo,
+                UPPER(COALESCE(ch.dap_an->>'loai_cau', 'ESSAY')) AS loai_cau,
+                ch.noi_dung,
+                ch.dap_an,
+                COALESCE(td.so_lan_da_dung, 0) AS so_lan_da_dung,
+                ch.ma_cau_cha,
+                ch.thu_tu_y,
+                COALESCE(cha.noi_dung, '') AS noi_dung_cha,
+                UPPER(COALESCE(cha.dap_an->>'loai_cau', '')) AS loai_nhom,
+                LOWER(COALESCE(cha.dap_an->>'kieu_hien_thi', '')) AS kieu_hien_thi
+            FROM cau_hoi ch
+            JOIN chuong c ON ch.ma_chuong = c.ma_chuong
+            JOIN mon_hoc m ON c.ma_mon_hoc = m.ma_mon_hoc
+            JOIN muc_do_bloom b ON ch.ma_muc_do = b.ma_muc_do
+            LEFT JOIN cau_hoi cha ON ch.ma_cau_cha = cha.ma_cau_hoi
+            LEFT JOIN (
+                SELECT ma_cau_hoi, COUNT(*) AS so_lan_da_dung
+                FROM chi_tiet_de_thi
+                GROUP BY ma_cau_hoi
+            ) td ON td.ma_cau_hoi = ch.ma_cau_hoi
+            WHERE {' AND '.join(where_clauses)}
+        )
         SELECT
-            ch.ma_cau_hoi,
-            c.ma_mon_hoc,
-            COALESCE(m.ten_mon_hoc, c.ma_mon_hoc) AS ten_mon_hoc,
-            ch.ma_chuong,
-            c.thu_tu AS thu_tu_chuong,
-            c.ten_chuong,
-            ch.ma_muc_do,
-            b.ten_muc_do,
-            COALESCE(ch.dap_an->>'clo', '') AS clo,
-            UPPER(COALESCE(ch.dap_an->>'loai_cau', 'ESSAY')) AS loai_cau,
-            ch.noi_dung,
-            ch.dap_an,
-            COALESCE(td.so_lan_da_dung, 0) AS so_lan_da_dung,
-            ch.ma_cau_cha,
-            ch.thu_tu_y,
-            COALESCE(cha.noi_dung, '') AS noi_dung_cha,
-            UPPER(COALESCE(cha.dap_an->>'loai_cau', '')) AS loai_nhom
-        FROM cau_hoi ch
-        JOIN chuong c ON ch.ma_chuong = c.ma_chuong
-        JOIN mon_hoc m ON c.ma_mon_hoc = m.ma_mon_hoc
-        JOIN muc_do_bloom b ON ch.ma_muc_do = b.ma_muc_do
-        LEFT JOIN cau_hoi cha ON ch.ma_cau_cha = cha.ma_cau_hoi
-        LEFT JOIN (
-            SELECT ma_cau_hoi, COUNT(*) AS so_lan_da_dung
-            FROM chi_tiet_de_thi
-            GROUP BY ma_cau_hoi
-        ) td ON td.ma_cau_hoi = ch.ma_cau_hoi
-        WHERE {' AND '.join(where_clauses)}
-        ORDER BY ch.ma_cau_hoi ASC
+            uv.ma_cau_hoi,
+            uv.ma_mon_hoc,
+            uv.ten_mon_hoc,
+            uv.ma_chuong,
+            uv.thu_tu_chuong,
+            uv.ten_chuong,
+            uv.ma_muc_do,
+            uv.ten_muc_do,
+            uv.clo,
+            uv.loai_cau,
+            uv.noi_dung,
+            uv.dap_an,
+            uv.so_lan_da_dung,
+            uv.ma_cau_cha,
+            uv.thu_tu_y,
+            uv.noi_dung_cha,
+            uv.loai_nhom,
+            uv.kieu_hien_thi
+        FROM ung_vien_hop_le uv
+        WHERE uv.ma_cau_cha IS NULL
+           OR (
+               SELECT COUNT(*)
+               FROM ung_vien_hop_le uv2
+               WHERE uv2.ma_cau_cha = uv.ma_cau_cha
+           ) = (
+               SELECT COUNT(*)
+               FROM cau_hoi con_all
+               WHERE con_all.ma_cau_cha = uv.ma_cau_cha
+                 AND con_all.trang_thai = TRUE
+           )
+        ORDER BY uv.ma_cau_hoi ASC
     """
 
     with _db_cursor() as cur:
@@ -606,6 +785,7 @@ def get_exam_candidates(
             "thu_tu_y": int(r[14]) if len(r) > 14 and r[14] is not None else None,
             "noi_dung_cha": (r[15] or "") if len(r) > 15 else "",
             "loai_nhom": (r[16] or "") if len(r) > 16 else "",
+            "kieu_hien_thi": (r[17] or "") if len(r) > 17 else "",
         }
         for r in rows
     ]
@@ -634,6 +814,7 @@ def get_conflict_pairs(
           AND a.vector_noi_dung IS NOT NULL
           AND b.vector_noi_dung IS NOT NULL
           AND a.ten_model IS NOT DISTINCT FROM b.ten_model
+          AND (a.ma_cau_cha IS NULL OR b.ma_cau_cha IS NULL OR a.ma_cau_cha <> b.ma_cau_cha)
           AND (1 - (a.vector_noi_dung <=> b.vector_noi_dung)) > %s
         ORDER BY diem_tuong_dong DESC
     """
@@ -862,7 +1043,8 @@ def get_exam_detail(ma_de_thi: str) -> dict | None:
                 ch.ma_cau_cha,
                 ch.thu_tu_y,
                 COALESCE(cha.noi_dung, '') AS noi_dung_cha,
-                UPPER(COALESCE(cha.dap_an->>'loai_cau', '')) AS loai_nhom
+                UPPER(COALESCE(cha.dap_an->>'loai_cau', '')) AS loai_nhom,
+                LOWER(COALESCE(cha.dap_an->>'kieu_hien_thi', '')) AS kieu_hien_thi
             FROM chi_tiet_de_thi ct
             JOIN cau_hoi ch ON ct.ma_cau_hoi = ch.ma_cau_hoi
             JOIN chuong c ON ch.ma_chuong = c.ma_chuong
@@ -901,6 +1083,7 @@ def get_exam_detail(ma_de_thi: str) -> dict | None:
                 "thu_tu_y": int(r[13]) if len(r) > 13 and r[13] is not None else None,
                 "noi_dung_cha": (r[14] or "") if len(r) > 14 else "",
                 "loai_nhom": (r[15] or "") if len(r) > 15 else "",
+                "kieu_hien_thi": (r[16] or "") if len(r) > 16 else "",
             }
             for r in rows
         ],
@@ -1015,3 +1198,696 @@ def create_subject(
         raise
 
     return {"ma_mon_hoc": ma, "ten_mon_hoc": ten, "so_cau": 0}
+
+
+def list_questions(
+    ma_mon_hoc: str,
+    *,
+    ma_chuong: int | None = None,
+    bloom: int | None = None,
+    loai_cau: str | None = None,
+    tu_khoa: str | None = None,
+    trang: int = 1,
+    kich_thuoc_trang: int = 20,
+) -> dict:
+    """Liệt kê câu hỏi theo trang ở cấp đơn vị gốc (câu đơn + đề dẫn Cha), kèm đủ ý con."""
+    ma_mon = _chuan_ma_mon(ma_mon_hoc)
+    if not ma_mon:
+        raise ValueError("Thiếu mã học phần.")
+
+    so_trang = int(trang)
+    if so_trang < 1:
+        raise ValueError("trang phải lớn hơn hoặc bằng 1.")
+
+    kich_thuoc = int(kich_thuoc_trang)
+    if not (1 <= kich_thuoc <= 50):
+        raise ValueError("kich_thuoc_trang phải nằm trong khoảng 1..50.")
+
+    if ma_chuong is not None and int(ma_chuong) < 1:
+        raise ValueError("ma_chuong phải lớn hơn hoặc bằng 1.")
+    if bloom is not None and not (1 <= int(bloom) <= 4):
+        raise ValueError("bloom phải nằm trong khoảng 1..4.")
+
+    loai_chuan = str(loai_cau or "").strip().upper()
+    if loai_chuan and loai_chuan not in _LOAI_CAU_LOC_HOP_LE:
+        raise ValueError(
+            "loai_cau chỉ chấp nhận MCQ, ESSAY, GROUP_MCQ, GROUP_ESSAY, "
+            "GROUP_ESSAY_NHIEU_Y hoặc GROUP_ESSAY_CHUM."
+        )
+
+    where_clauses = [
+        "c.ma_mon_hoc = %s",
+        "ch.trang_thai = TRUE",
+        "ch.ma_cau_cha IS NULL",
+    ]
+    params: list = [ma_mon]
+
+    if loai_chuan == "MCQ":
+        where_clauses.append("UPPER(COALESCE(ch.dap_an->>'loai_cau', 'ESSAY')) = 'MCQ'")
+    elif loai_chuan == "ESSAY":
+        where_clauses.append("UPPER(COALESCE(ch.dap_an->>'loai_cau', 'ESSAY')) = 'ESSAY'")
+    elif loai_chuan == "GROUP_MCQ":
+        where_clauses.append("UPPER(COALESCE(ch.dap_an->>'loai_cau', '')) = 'GROUP_MCQ'")
+    elif loai_chuan == "GROUP_ESSAY":
+        where_clauses.append("UPPER(COALESCE(ch.dap_an->>'loai_cau', '')) = 'GROUP_ESSAY'")
+    elif loai_chuan == "GROUP_ESSAY_NHIEU_Y":
+        where_clauses.append("UPPER(COALESCE(ch.dap_an->>'loai_cau', '')) = 'GROUP_ESSAY'")
+        where_clauses.append("LOWER(COALESCE(ch.dap_an->>'kieu_hien_thi', '')) <> 'chum'")
+    elif loai_chuan == "GROUP_ESSAY_CHUM":
+        where_clauses.append("UPPER(COALESCE(ch.dap_an->>'loai_cau', '')) = 'GROUP_ESSAY'")
+        where_clauses.append("LOWER(COALESCE(ch.dap_an->>'kieu_hien_thi', '')) = 'chum'")
+
+    if ma_chuong is not None:
+        ch_id = int(ma_chuong)
+        where_clauses.append(
+            """(
+                ch.ma_chuong = %s
+                OR EXISTS (
+                    SELECT 1 FROM cau_hoi con
+                    WHERE con.ma_cau_cha = ch.ma_cau_hoi
+                      AND con.trang_thai = TRUE
+                      AND con.ma_chuong = %s
+                )
+            )"""
+        )
+        params.extend([ch_id, ch_id])
+
+    if bloom is not None:
+        b_id = int(bloom)
+        where_clauses.append(
+            """(
+                (UPPER(COALESCE(ch.dap_an->>'loai_cau', 'ESSAY')) NOT IN ('GROUP_ESSAY', 'GROUP_MCQ') AND ch.ma_muc_do = %s)
+                OR (
+                    UPPER(COALESCE(ch.dap_an->>'loai_cau', 'ESSAY')) IN ('GROUP_ESSAY', 'GROUP_MCQ') AND EXISTS (
+                        SELECT 1 FROM cau_hoi con
+                        WHERE con.ma_cau_cha = ch.ma_cau_hoi
+                          AND con.trang_thai = TRUE
+                          AND con.ma_muc_do = %s
+                    )
+                )
+            )"""
+        )
+        params.extend([b_id, b_id])
+
+    tu_khoa_sach = str(tu_khoa or "").strip()
+    if tu_khoa_sach:
+        mau_ilike = _escape_ilike(tu_khoa_sach)
+        where_clauses.append(
+            """(
+                ch.noi_dung ILIKE %s ESCAPE '\\'
+                OR EXISTS (
+                    SELECT 1 FROM cau_hoi con
+                    WHERE con.ma_cau_cha = ch.ma_cau_hoi
+                      AND con.trang_thai = TRUE
+                      AND con.noi_dung ILIKE %s ESCAPE '\\'
+                )
+            )"""
+        )
+        params.extend([mau_ilike, mau_ilike])
+
+    where_sql = " AND ".join(where_clauses)
+    offset = (so_trang - 1) * kich_thuoc
+
+    with _db_cursor() as cur:
+        cur.execute(
+            f"""
+            SELECT
+                COUNT(*) AS tong_don_vi,
+                COALESCE(SUM(
+                    CASE
+                        WHEN UPPER(COALESCE(ch.dap_an->>'loai_cau', 'ESSAY')) IN ('GROUP_ESSAY', 'GROUP_MCQ')
+                        THEN (
+                            SELECT COUNT(*)
+                            FROM cau_hoi con
+                            WHERE con.ma_cau_cha = ch.ma_cau_hoi AND con.trang_thai = TRUE
+                        )
+                        ELSE 1
+                    END
+                ), 0) AS tong_cau_hoi
+            FROM cau_hoi ch
+            JOIN chuong c ON ch.ma_chuong = c.ma_chuong
+            WHERE {where_sql}
+            """,
+            params,
+        )
+        count_row = cur.fetchone()
+        tong_don_vi = int(count_row[0]) if count_row and count_row[0] is not None else 0
+        tong_cau_hoi = int(count_row[1]) if count_row and count_row[1] is not None else 0
+        tong_trang = math.ceil(tong_don_vi / kich_thuoc) if tong_don_vi > 0 else 0
+
+        if tong_don_vi == 0 or offset >= tong_don_vi:
+            return {
+                "tong_don_vi": tong_don_vi,
+                "tong_cau_hoi": tong_cau_hoi,
+                "trang": so_trang,
+                "kich_thuoc_trang": kich_thuoc,
+                "tong_trang": tong_trang,
+                "danh_sach": [],
+            }
+
+        cur.execute(
+            f"""
+            SELECT
+                ch.ma_cau_hoi,
+                c.ma_mon_hoc,
+                ch.ma_chuong,
+                c.thu_tu AS thu_tu_chuong,
+                COALESCE(c.ten_chuong, '') AS ten_chuong,
+                ch.ma_muc_do,
+                COALESCE(b.ten_muc_do, '') AS ten_muc_do,
+                COALESCE(ch.dap_an->>'clo', '') AS clo,
+                UPPER(COALESCE(ch.dap_an->>'loai_cau', 'ESSAY')) AS loai_cau,
+                LOWER(COALESCE(ch.dap_an->>'kieu_hien_thi', '')) AS kieu_hien_thi,
+                ch.noi_dung,
+                ch.dap_an,
+                ch.ngay_tao,
+                (
+                    SELECT COUNT(DISTINCT ct.ma_de_thi)
+                    FROM chi_tiet_de_thi ct
+                    WHERE ct.ma_cau_hoi = ch.ma_cau_hoi
+                       OR ct.ma_cau_hoi IN (
+                           SELECT con_ct.ma_cau_hoi
+                           FROM cau_hoi con_ct
+                           WHERE con_ct.ma_cau_cha = ch.ma_cau_hoi
+                       )
+                ) AS so_de_dang_dung
+            FROM cau_hoi ch
+            JOIN chuong c ON ch.ma_chuong = c.ma_chuong
+            LEFT JOIN muc_do_bloom b ON ch.ma_muc_do = b.ma_muc_do
+            WHERE {where_sql}
+            ORDER BY ch.ma_cau_hoi DESC
+            LIMIT %s OFFSET %s
+            """,
+            [*params, kich_thuoc, offset],
+        )
+        root_rows = cur.fetchall()
+
+        danh_sach: list[dict] = []
+        parent_ids: list[int] = []
+        for r in root_rows:
+            loai = (r[8] or "ESSAY").upper()
+            la_nhom = loai in _LOAI_CAU_CHA
+            ma_id = int(r[0])
+            if la_nhom:
+                parent_ids.append(ma_id)
+            danh_sach.append(
+                {
+                    "ma_cau_hoi": ma_id,
+                    "la_nhom": la_nhom,
+                    "ma_mon_hoc": r[1] or ma_mon,
+                    "ma_chuong": int(r[2]),
+                    "thu_tu_chuong": int(r[3]),
+                    "ten_chuong": r[4] or "",
+                    "ma_muc_do": int(r[5]) if r[5] is not None else None,
+                    "ten_muc_do": r[6] or "",
+                    "clo": r[7] or "",
+                    "loai_cau": loai,
+                    "kieu_hien_thi": (r[9] or "").lower(),
+                    "noi_dung": r[10],
+                    "dap_an": r[11] if isinstance(r[11], dict) else {},
+                    "ngay_tao": r[12].isoformat() if hasattr(r[12], "isoformat") else str(r[12] or ""),
+                    "so_de_dang_dung": int(r[13]) if len(r) > 13 and r[13] is not None else 0,
+                    "cac_y_con": [],
+                }
+            )
+
+        if parent_ids:
+            cur.execute(
+                """
+                SELECT
+                    con.ma_cau_hoi,
+                    con.ma_cau_cha,
+                    con.thu_tu_y,
+                    c.ma_mon_hoc,
+                    con.ma_chuong,
+                    c.thu_tu AS thu_tu_chuong,
+                    COALESCE(c.ten_chuong, '') AS ten_chuong,
+                    con.ma_muc_do,
+                    COALESCE(b.ten_muc_do, '') AS ten_muc_do,
+                    COALESCE(con.dap_an->>'clo', '') AS clo,
+                    UPPER(COALESCE(con.dap_an->>'loai_cau', 'ESSAY')) AS loai_cau,
+                    con.noi_dung,
+                    con.dap_an
+                FROM cau_hoi con
+                JOIN chuong c ON con.ma_chuong = c.ma_chuong
+                LEFT JOIN muc_do_bloom b ON con.ma_muc_do = b.ma_muc_do
+                WHERE con.ma_cau_cha = ANY(%s)
+                  AND con.trang_thai = TRUE
+                ORDER BY con.ma_cau_cha ASC, COALESCE(con.thu_tu_y, 0) ASC, con.ma_cau_hoi ASC
+                """,
+                (parent_ids,),
+            )
+            con_theo_cha: dict[int, list[dict]] = {}
+            for r in cur.fetchall():
+                cha_id = int(r[1])
+                con_theo_cha.setdefault(cha_id, []).append(
+                    {
+                        "ma_cau_hoi": int(r[0]),
+                        "ma_cau_cha": cha_id,
+                        "thu_tu_y": int(r[2]) if r[2] is not None else None,
+                        "ma_mon_hoc": r[3] or ma_mon,
+                        "ma_chuong": int(r[4]),
+                        "thu_tu_chuong": int(r[5]),
+                        "ten_chuong": r[6] or "",
+                        "ma_muc_do": int(r[7]) if r[7] is not None else None,
+                        "ten_muc_do": r[8] or "",
+                        "clo": r[9] or "",
+                        "loai_cau": (r[10] or "ESSAY").upper(),
+                        "noi_dung": r[11],
+                        "dap_an": r[12] if isinstance(r[12], dict) else {},
+                    }
+                )
+            for item in danh_sach:
+                if item["la_nhom"]:
+                    item["cac_y_con"] = con_theo_cha.get(item["ma_cau_hoi"], [])
+
+    return {
+        "tong_don_vi": tong_don_vi,
+        "tong_cau_hoi": tong_cau_hoi,
+        "trang": so_trang,
+        "kich_thuoc_trang": kich_thuoc,
+        "tong_trang": tong_trang,
+        "danh_sach": danh_sach,
+    }
+
+
+def chapter_belongs_to_subject(ma_chuong: int, ma_mon_hoc: str) -> bool:
+    """Kiểm tra ma_chuong có tồn tại và thuộc đúng học phần ma_mon_hoc hay không."""
+    ma_mon = _chuan_ma_mon(ma_mon_hoc)
+    if not ma_mon or int(ma_chuong) < 1:
+        return False
+    with _db_cursor() as cur:
+        cur.execute(
+            "SELECT 1 FROM chuong WHERE ma_chuong = %s AND ma_mon_hoc = %s",
+            (int(ma_chuong), ma_mon),
+        )
+        return cur.fetchone() is not None
+
+
+def find_by_hash_excluding_ids(
+    ma_bam: str,
+    ma_mon_hoc: str | None = None,
+    exclude_ids: list[int] | None = None,
+) -> dict | None:
+    """Tìm câu hỏi đang hoạt động trùng mã băm SHA-256, loại trừ danh sách ID cho trước."""
+    _validate_hash(ma_bam)
+    where_clauses = ["ch.ma_bam = %s", "ch.trang_thai = TRUE"]
+    params: list = [ma_bam]
+    ma_mon = _chuan_ma_mon(ma_mon_hoc)
+    if ma_mon:
+        where_clauses.append("c.ma_mon_hoc = %s")
+        params.append(ma_mon)
+    bo_qua = sorted({int(x) for x in (exclude_ids or [])})
+    if bo_qua:
+        where_clauses.append("NOT (ch.ma_cau_hoi = ANY(%s))")
+        params.append(bo_qua)
+
+    sql = f"""
+        SELECT ch.ma_cau_hoi, ch.ma_chuong, c.ma_mon_hoc, ch.noi_dung
+        FROM cau_hoi ch
+        JOIN chuong c ON ch.ma_chuong = c.ma_chuong
+        WHERE {' AND '.join(where_clauses)}
+        LIMIT 1
+    """
+    with _db_cursor() as cur:
+        cur.execute(sql, params)
+        row = cur.fetchone()
+    if row is None:
+        return None
+    return {
+        "ma_cau_hoi": int(row[0]),
+        "ma_chuong": int(row[1]),
+        "ma_mon_hoc": row[2] or "",
+        "noi_dung": row[3],
+    }
+
+
+def soft_delete_question(ma_cau_hoi: int) -> dict | None:
+    """Xóa mềm câu đơn hoặc cả khối nhóm Cha–Con trong 1 transaction; từ chối xóa lẻ ý con."""
+    ma_id = int(ma_cau_hoi)
+    if ma_id < 1:
+        raise ValueError("ma_cau_hoi phải lớn hơn hoặc bằng 1.")
+
+    with _db_cursor() as cur:
+        cur.execute(
+            """
+            SELECT
+                ch.ma_cau_hoi,
+                ch.ma_cau_cha,
+                UPPER(COALESCE(ch.dap_an->>'loai_cau', 'ESSAY')) AS loai_cau,
+                ch.trang_thai
+            FROM cau_hoi ch
+            WHERE ch.ma_cau_hoi = %s
+            """,
+            (ma_id,),
+        )
+        row = cur.fetchone()
+        if row is None or not bool(row[3]):
+            return None
+        if row[1] is not None:
+            raise ValueError(
+                f"Không thể xóa lẻ ý con (#{ma_id}). "
+                f"Vui lòng xóa ở đơn vị câu hỏi nhóm gốc (#{int(row[1])})."
+            )
+
+        la_nhom = str(row[2] or "").upper() in _LOAI_CAU_CHA
+        if la_nhom:
+            cur.execute(
+                """
+                UPDATE cau_hoi
+                SET trang_thai = FALSE
+                WHERE (ma_cau_hoi = %s OR ma_cau_cha = %s)
+                  AND trang_thai = TRUE
+                """,
+                (ma_id, ma_id),
+            )
+        else:
+            cur.execute(
+                """
+                UPDATE cau_hoi
+                SET trang_thai = FALSE
+                WHERE ma_cau_hoi = %s
+                  AND trang_thai = TRUE
+                """,
+                (ma_id,),
+            )
+        so_an = int(cur.rowcount) if cur.rowcount is not None and cur.rowcount > 0 else 1
+
+    return {
+        "da_xoa": True,
+        "ma_cau_hoi": ma_id,
+        "la_nhom": la_nhom,
+        "so_ban_ghi_an": so_an,
+    }
+
+
+def _nap_don_vi_theo_id_on_cursor(cur, ma_id: int) -> dict | None:
+    """Đọc đầy đủ 1 đơn vị câu hỏi đang hoạt động (kèm ý con nếu là nhóm) trên cursor hiện tại."""
+    cur.execute(
+        """
+        SELECT
+            ch.ma_cau_hoi,
+            ch.ma_cau_cha,
+            c.ma_mon_hoc,
+            ch.ma_chuong,
+            c.thu_tu AS thu_tu_chuong,
+            COALESCE(c.ten_chuong, '') AS ten_chuong,
+            ch.ma_muc_do,
+            COALESCE(b.ten_muc_do, '') AS ten_muc_do,
+            COALESCE(ch.dap_an->>'clo', '') AS clo,
+            UPPER(COALESCE(ch.dap_an->>'loai_cau', 'ESSAY')) AS loai_cau,
+            LOWER(COALESCE(ch.dap_an->>'kieu_hien_thi', '')) AS kieu_hien_thi,
+            ch.noi_dung,
+            ch.dap_an,
+            ch.ngay_tao,
+            ch.vector_noi_dung IS NOT NULL AS co_vector,
+            (
+                SELECT COUNT(DISTINCT ct.ma_de_thi)
+                FROM chi_tiet_de_thi ct
+                WHERE ct.ma_cau_hoi = ch.ma_cau_hoi
+                   OR ct.ma_cau_hoi IN (
+                       SELECT con_ct.ma_cau_hoi
+                       FROM cau_hoi con_ct
+                       WHERE con_ct.ma_cau_cha = ch.ma_cau_hoi
+                   )
+            ) AS so_de_dang_dung
+        FROM cau_hoi ch
+        JOIN chuong c ON ch.ma_chuong = c.ma_chuong
+        LEFT JOIN muc_do_bloom b ON ch.ma_muc_do = b.ma_muc_do
+        WHERE ch.ma_cau_hoi = %s
+          AND ch.trang_thai = TRUE
+        """,
+        (ma_id,),
+    )
+    r = cur.fetchone()
+    if r is None:
+        return None
+
+    loai = (r[9] or "ESSAY").upper()
+    la_nhom = r[1] is None and loai in _LOAI_CAU_CHA
+    don_vi: dict = {
+        "ma_cau_hoi": int(r[0]),
+        "ma_cau_cha": int(r[1]) if r[1] is not None else None,
+        "la_nhom": la_nhom,
+        "ma_mon_hoc": r[2] or "",
+        "ma_chuong": int(r[3]),
+        "thu_tu_chuong": int(r[4]),
+        "ten_chuong": r[5] or "",
+        "ma_muc_do": int(r[6]) if r[6] is not None else None,
+        "ten_muc_do": r[7] or "",
+        "clo": r[8] or "",
+        "loai_cau": loai,
+        "kieu_hien_thi": (r[10] or "").lower(),
+        "noi_dung": r[11],
+        "dap_an": r[12] if isinstance(r[12], dict) else {},
+        "ngay_tao": r[13].isoformat() if hasattr(r[13], "isoformat") else str(r[13] or ""),
+        "co_vector": bool(r[14]),
+        "so_de_dang_dung": int(r[15]) if len(r) > 15 and r[15] is not None else 0,
+        "cac_y_con": [],
+    }
+    if la_nhom:
+        cur.execute(
+            """
+            SELECT
+                con.ma_cau_hoi,
+                con.ma_cau_cha,
+                con.thu_tu_y,
+                c.ma_mon_hoc,
+                con.ma_chuong,
+                c.thu_tu AS thu_tu_chuong,
+                COALESCE(c.ten_chuong, '') AS ten_chuong,
+                con.ma_muc_do,
+                COALESCE(b.ten_muc_do, '') AS ten_muc_do,
+                COALESCE(con.dap_an->>'clo', '') AS clo,
+                UPPER(COALESCE(con.dap_an->>'loai_cau', 'ESSAY')) AS loai_cau,
+                con.noi_dung,
+                con.dap_an,
+                con.vector_noi_dung IS NOT NULL AS co_vector
+            FROM cau_hoi con
+            JOIN chuong c ON con.ma_chuong = c.ma_chuong
+            LEFT JOIN muc_do_bloom b ON con.ma_muc_do = b.ma_muc_do
+            WHERE con.ma_cau_cha = %s
+              AND con.trang_thai = TRUE
+            ORDER BY COALESCE(con.thu_tu_y, 0) ASC, con.ma_cau_hoi ASC
+            """,
+            (ma_id,),
+        )
+        don_vi["cac_y_con"] = [
+            {
+                "ma_cau_hoi": int(cr[0]),
+                "ma_cau_cha": int(cr[1]),
+                "thu_tu_y": int(cr[2]) if cr[2] is not None else None,
+                "ma_mon_hoc": cr[3] or don_vi["ma_mon_hoc"],
+                "ma_chuong": int(cr[4]),
+                "thu_tu_chuong": int(cr[5]),
+                "ten_chuong": cr[6] or "",
+                "ma_muc_do": int(cr[7]) if cr[7] is not None else None,
+                "ten_muc_do": cr[8] or "",
+                "clo": cr[9] or "",
+                "loai_cau": (cr[10] or "ESSAY").upper(),
+                "noi_dung": cr[11],
+                "dap_an": cr[12] if isinstance(cr[12], dict) else {},
+                "co_vector": bool(cr[13]) if len(cr) > 13 else True,
+            }
+            for cr in cur.fetchall()
+        ]
+    return don_vi
+
+
+def get_question_unit_for_edit(ma_cau_hoi: int) -> dict | None:
+    """Lấy thông tin đơn vị câu hỏi đang hoạt động để phục vụ kiểm tra và cập nhật (PUT)."""
+    ma_id = int(ma_cau_hoi)
+    if ma_id < 1:
+        raise ValueError("ma_cau_hoi phải lớn hơn hoặc bằng 1.")
+    with _db_cursor() as cur:
+        return _nap_don_vi_theo_id_on_cursor(cur, ma_id)
+
+
+def update_question_unit(
+    ma_cau_hoi: int,
+    cap_nhat_cha: dict,
+    ds_con: list[dict] | None = None,
+) -> dict:
+    """Cập nhật câu đơn hoặc trọn gói nhóm Cha–Con trong 1 transaction PostgreSQL duy nhất."""
+    ma_id = int(ma_cau_hoi)
+    _validate_hash(cap_nhat_cha["ma_bam"])
+    vec_cha = (
+        _validate_vector(cap_nhat_cha["vector"])
+        if cap_nhat_cha.get("vector") is not None
+        else None
+    )
+    vecs_con: list[np.ndarray | None] = []
+    if ds_con is not None:
+        for con in ds_con:
+            _validate_hash(con["ma_bam"])
+            vecs_con.append(
+                _validate_vector(con["vector"])
+                if con.get("vector") is not None
+                else None
+            )
+
+    try:
+        with _db_cursor() as cur:
+            if ds_con is not None:
+                cur.execute(
+                    """
+                    UPDATE cau_hoi
+                    SET ma_chuong = %s,
+                        ma_muc_do = %s,
+                        noi_dung = %s,
+                        dap_an = %s,
+                        ma_bam = %s,
+                        vector_noi_dung = NULL,
+                        ten_model = NULL
+                    WHERE ma_cau_hoi = %s
+                      AND ma_cau_cha IS NULL
+                      AND trang_thai = TRUE
+                    """,
+                    (
+                        int(cap_nhat_cha["ma_chuong"]),
+                        int(cap_nhat_cha["ma_muc_do"]),
+                        cap_nhat_cha["noi_dung"],
+                        Json(cap_nhat_cha["dap_an"]),
+                        cap_nhat_cha["ma_bam"],
+                        ma_id,
+                    ),
+                )
+                if cur.rowcount != 1:
+                    raise ValueError(
+                        "Không thể cập nhật nhóm câu hỏi: bản ghi không tồn tại hoặc đã bị xóa."
+                    )
+
+                if len(ds_con) >= 2:
+                    cur.execute(
+                        """
+                        UPDATE cau_hoi
+                        SET ma_bam = '__swap_' || ma_cau_hoi
+                        WHERE ma_cau_cha = %s
+                          AND ma_cau_hoi = ANY(%s)
+                          AND trang_thai = TRUE
+                        """,
+                        (ma_id, [int(con["ma_cau_hoi"]) for con in ds_con]),
+                    )
+
+                for con, vec_con in zip(ds_con, vecs_con):
+                    if vec_con is not None:
+                        cur.execute(
+                            """
+                            UPDATE cau_hoi
+                            SET ma_chuong = %s,
+                                ma_muc_do = %s,
+                                noi_dung = %s,
+                                dap_an = %s,
+                                ma_bam = %s,
+                                vector_noi_dung = %s,
+                                ten_model = %s
+                            WHERE ma_cau_hoi = %s
+                              AND ma_cau_cha = %s
+                              AND trang_thai = TRUE
+                            """,
+                            (
+                                int(con["ma_chuong"]),
+                                int(con["ma_muc_do"]),
+                                con["noi_dung"],
+                                Json(con["dap_an"]),
+                                con["ma_bam"],
+                                vec_con,
+                                con.get("ten_model"),
+                                int(con["ma_cau_hoi"]),
+                                ma_id,
+                            ),
+                        )
+                    else:
+                        cur.execute(
+                            """
+                            UPDATE cau_hoi
+                            SET ma_chuong = %s,
+                                ma_muc_do = %s,
+                                noi_dung = %s,
+                                dap_an = %s,
+                                ma_bam = %s
+                            WHERE ma_cau_hoi = %s
+                              AND ma_cau_cha = %s
+                              AND trang_thai = TRUE
+                            """,
+                            (
+                                int(con["ma_chuong"]),
+                                int(con["ma_muc_do"]),
+                                con["noi_dung"],
+                                Json(con["dap_an"]),
+                                con["ma_bam"],
+                                int(con["ma_cau_hoi"]),
+                                ma_id,
+                            ),
+                        )
+                    if cur.rowcount != 1:
+                        raise ValueError(
+                            f"Không thể cập nhật ý con #{int(con['ma_cau_hoi'])}: bản ghi không tồn tại hoặc đã bị xóa."
+                        )
+            elif vec_cha is not None:
+                cur.execute(
+                    """
+                    UPDATE cau_hoi
+                    SET ma_chuong = %s,
+                        ma_muc_do = %s,
+                        noi_dung = %s,
+                        dap_an = %s,
+                        ma_bam = %s,
+                        vector_noi_dung = %s,
+                        ten_model = %s
+                    WHERE ma_cau_hoi = %s
+                      AND ma_cau_cha IS NULL
+                      AND trang_thai = TRUE
+                    """,
+                    (
+                        int(cap_nhat_cha["ma_chuong"]),
+                        int(cap_nhat_cha["ma_muc_do"]),
+                        cap_nhat_cha["noi_dung"],
+                        Json(cap_nhat_cha["dap_an"]),
+                        cap_nhat_cha["ma_bam"],
+                        vec_cha,
+                        cap_nhat_cha.get("ten_model"),
+                        ma_id,
+                    ),
+                )
+                if cur.rowcount != 1:
+                    raise ValueError(
+                        "Không thể cập nhật câu hỏi: bản ghi không tồn tại hoặc đã bị xóa."
+                    )
+            else:
+                cur.execute(
+                    """
+                    UPDATE cau_hoi
+                    SET ma_chuong = %s,
+                        ma_muc_do = %s,
+                        noi_dung = %s,
+                        dap_an = %s,
+                        ma_bam = %s
+                    WHERE ma_cau_hoi = %s
+                      AND ma_cau_cha IS NULL
+                      AND trang_thai = TRUE
+                    """,
+                    (
+                        int(cap_nhat_cha["ma_chuong"]),
+                        int(cap_nhat_cha["ma_muc_do"]),
+                        cap_nhat_cha["noi_dung"],
+                        Json(cap_nhat_cha["dap_an"]),
+                        cap_nhat_cha["ma_bam"],
+                        ma_id,
+                    ),
+                )
+                if cur.rowcount != 1:
+                    raise ValueError(
+                        "Không thể cập nhật câu hỏi: bản ghi không tồn tại hoặc đã bị xóa."
+                    )
+            ket_qua = _nap_don_vi_theo_id_on_cursor(cur, ma_id)
+    except psycopg2.IntegrityError as err:
+        if err.pgcode == "23505":
+            raise ValueError(
+                "Nội dung sau khi sửa bị trùng mã băm với một câu hỏi đã tồn tại trong chương này."
+            ) from err
+        raise
+
+    if ket_qua is None:
+        raise LookupError("Không tìm thấy câu hỏi hoặc câu hỏi đã bị xóa.")
+    return ket_qua

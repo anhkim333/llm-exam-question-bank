@@ -201,3 +201,102 @@ def test_tinh_diem_lien_quan_nan_inf_khong_bi_kep_thanh_1(gia_tri_loi: float) ->
     assert kq.ket_qua[0].diem_cosine == 0.0
     assert kq.ket_qua[0].diem_lien_quan == 0.0
     assert kq.ket_qua[0].muc_lien_quan == str_service.IT_LIEN_QUAN
+
+
+def test_tim_kiem_lien_quan_tra_ngu_canh_cha_con_va_tuong_thich_nguoc(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from api import routes_m2
+    from api.schemas import TimKiemRequest
+
+    ung_vien = [
+        {
+            "ma_cau_hoi": 10,
+            "ma_mon_hoc": "DSA",
+            "ten_mon_hoc": "CTDL",
+            "ma_chuong": 1,
+            "ten_chuong": "Ch1",
+            "ma_muc_do": 1,
+            "ten_muc_do": "Nhận biết",
+            "clo": "CLO1",
+            "loai_cau": "MCQ",
+            "noi_dung": "Câu đơn không truyền khóa Cha–Con",
+            "diem_tuong_dong": 0.60,
+        },
+        {
+            "ma_cau_hoi": 21,
+            "ma_mon_hoc": "DSA",
+            "ten_mon_hoc": "CTDL",
+            "ma_chuong": 2,
+            "ten_chuong": "Ch2",
+            "ma_muc_do": 2,
+            "ten_muc_do": "Thông hiểu",
+            "clo": "CLO2",
+            "loai_cau": "MCQ",
+            "noi_dung": "Nút gốc của cây là gì?",
+            "diem_tuong_dong": 0.90,
+            "ma_cau_cha": 20,
+            "thu_tu_y": 1,
+            "noi_dung_cha": "Cho cây BST:\nChèn 8, 3, 10.",
+            "loai_nhom": "",
+            "kieu_hien_thi": "",
+        },
+        {
+            "ma_cau_hoi": 32,
+            "ma_mon_hoc": "DSA",
+            "ten_mon_hoc": "CTDL",
+            "ma_chuong": 3,
+            "ten_chuong": "Ch3",
+            "ma_muc_do": 3,
+            "ten_muc_do": "Vận dụng",
+            "clo": "CLO3",
+            "loai_cau": "ESSAY",
+            "noi_dung": "Viết truy vấn SQL thống kê mượn quá hạn.",
+            "diem_tuong_dong": 0.85,
+            "ma_cau_cha": 30,
+            "thu_tu_y": 2,
+            "noi_dung_cha": "Cho lược đồ thư viện UNETI:\nSACH(MaS, TenS)",
+            "loai_nhom": "GROUP_ESSAY",
+            "kieu_hien_thi": "CHUM",
+        },
+    ]
+    pt = str_service.PhuThuocSTR(
+        ma_hoa=lambda _: [1.0],
+        tim_ung_vien=lambda *_a, **_k: ung_vien,
+        ten_model="m",
+    )
+
+    kq_dict = str_service.tim_kiem_lien_quan(
+        "cây BST và SQL", ma_mon_hoc="DSA", top_k=5, phu_thuoc=pt
+    ).to_dict()
+    theo_id = {c["ma_cau_hoi"]: c for c in kq_dict["ket_qua"]}
+
+    # Câu đơn giữ mặc định tương thích ngược 100%
+    assert theo_id[10]["ma_cau_cha"] is None
+    assert theo_id[10]["thu_tu_y"] is None
+    assert theo_id[10]["noi_dung_cha"] == ""
+    assert theo_id[10]["loai_nhom"] == ""
+    assert theo_id[10]["kieu_hien_thi"] == ""
+
+    # Câu con GROUP_MCQ tự suy loai_nhom khi để trống và giữ nguyên xuống dòng
+    assert theo_id[21]["ma_cau_cha"] == 20
+    assert theo_id[21]["thu_tu_y"] == 1
+    assert theo_id[21]["noi_dung_cha"] == "Cho cây BST:\nChèn 8, 3, 10."
+    assert theo_id[21]["loai_nhom"] == "GROUP_MCQ"
+    assert theo_id[21]["kieu_hien_thi"] == ""
+
+    # Câu con GROUP_ESSAY chùm giữ nguyên kieu_hien_thi chuẩn hóa chữ thường
+    assert theo_id[32]["ma_cau_cha"] == 30
+    assert theo_id[32]["thu_tu_y"] == 2
+    assert theo_id[32]["noi_dung_cha"] == "Cho lược đồ thư viện UNETI:\nSACH(MaS, TenS)"
+    assert theo_id[32]["loai_nhom"] == "GROUP_ESSAY"
+    assert theo_id[32]["kieu_hien_thi"] == "chum"
+
+    # Kiểm tra qua handler POST /api/tim-kiem
+    monkeypatch.setattr(str_service, "tao_phu_thuoc_that", lambda: pt)
+    api_res = routes_m2.tim_kiem_cau_hoi(
+        TimKiemRequest(noi_dung="cây BST", ma_mon_hoc="DSA", top_k=5)
+    )
+    api_by_id = {c["ma_cau_hoi"]: c for c in api_res["ket_qua"]}
+    assert api_by_id[21]["noi_dung_cha"] == "Cho cây BST:\nChèn 8, 3, 10."
+    assert api_by_id[32]["kieu_hien_thi"] == "chum"

@@ -29,6 +29,14 @@ _MEDIA_DOCX = "application/vnd.openxmlformats-officedocument.wordprocessingml.do
 _MEDIA_ZIP = "application/zip"
 
 
+def _chan_tham_so_nul(*gia_tri: str | None) -> None:
+    if any(v is not None and "\x00" in v for v in gia_tri):
+        raise HTTPException(
+            status_code=400,
+            detail="Tham số chứa ký tự NUL không hợp lệ.",
+        )
+
+
 def _tao_ma_de_mac_dinh(ma_mon_hoc: str) -> str:
     tien_to = exam_export.an_toan_ten_file(ma_mon_hoc).upper()[:8]
     dau_gio = datetime.now().strftime("%Y%m%d_%H%M%S")
@@ -93,6 +101,7 @@ def _dung_cau_hoi_tu_db(
                 thu_tu_y=int(thu_tu_y_raw) if thu_tu_y_raw is not None else None,
                 noi_dung_cha=str(cau.get("noi_dung_cha") or ""),
                 loai_nhom=loai_nhom,
+                kieu_hien_thi=str(cau.get("kieu_hien_thi") or "").strip().lower(),
             )
         )
     return ket_qua
@@ -154,6 +163,7 @@ def danh_sach_de_thi(
     limit: Annotated[int, Query(ge=1, le=200)] = 50,
 ) -> dict[str, Any]:
     """Lấy danh sách đề thi đã lưu theo học phần (hoặc tất cả học phần)."""
+    _chan_tham_so_nul(ma_mon_hoc)
     mon_loc = ma_mon_hoc.strip() if ma_mon_hoc and ma_mon_hoc.strip() else None
     ds = db.list_exams(ma_mon_hoc=mon_loc, limit=limit)
     return {"danh_sach": ds, "tong": len(ds)}
@@ -162,6 +172,7 @@ def danh_sach_de_thi(
 @router.get("/de-thi/{ma_de_thi}")
 def chi_tiet_de_thi(ma_de_thi: str) -> dict[str, Any]:
     """Xem chi tiết một đề thi đã lưu kèm danh sách câu hỏi."""
+    _chan_tham_so_nul(ma_de_thi)
     de = db.get_exam_detail(ma_de_thi)
     if de is None:
         raise HTTPException(status_code=404, detail=f"Không tìm thấy đề thi '{ma_de_thi}'.")
@@ -171,6 +182,7 @@ def chi_tiet_de_thi(ma_de_thi: str) -> dict[str, Any]:
 @router.delete("/de-thi/{ma_de_thi}")
 def xoa_de_thi(ma_de_thi: str) -> dict[str, Any]:
     """Xóa một đề thi đã lưu (và tự động xóa các dòng chi_tiet_de_thi đi kèm)."""
+    _chan_tham_so_nul(ma_de_thi)
     if not db.delete_exam(ma_de_thi):
         raise HTTPException(status_code=404, detail=f"Không tìm thấy đề thi '{ma_de_thi}'.")
     return {"da_xoa": True, "ma_de_thi": ma_de_thi}
@@ -186,6 +198,7 @@ def xuat_de_da_luu(
     ten_khoa: Annotated[str, Query(max_length=150)] = exam_export.TEN_KHOA_MAC_DINH,
 ) -> Response:
     """Xuất file .docx (đề thi / đáp án) hoặc .zip nhiều mã đề từ đề đã lưu trong DB."""
+    _chan_tham_so_nul(ma_de_thi, ma_de, ten_truong, ten_khoa)
     de = db.get_exam_detail(ma_de_thi)
     if de is None:
         raise HTTPException(status_code=404, detail=f"Không tìm thấy đề thi '{ma_de_thi}'.")

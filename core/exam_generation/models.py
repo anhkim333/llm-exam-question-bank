@@ -62,6 +62,7 @@ class CauHoiTrongDe:
     thu_tu_y: int | None = None
     noi_dung_cha: str = ""
     loai_nhom: str = ""
+    kieu_hien_thi: str = ""
 
 
 @dataclass(frozen=True)
@@ -78,6 +79,7 @@ class ExamUnit:
     dem_clo: dict[str, int]
     dem_loai: dict[str, int]
     so_lan_da_dung_max: int
+    kieu_hien_thi: str = ""
 
 
 @dataclass
@@ -162,6 +164,7 @@ def _tao_exam_unit(
 
     noi_dung_cha = ""
     loai_nhom = ""
+    kieu_hien_thi = ""
     if la_nhom:
         noi_dung_cha = next(
             (str(c.get("noi_dung_cha") or "").strip() for c in cac_cau_sap if c.get("noi_dung_cha")),
@@ -173,6 +176,10 @@ def _tao_exam_unit(
         )
         if not loai_nhom:
             loai_nhom = "GROUP_MCQ" if "MCQ" in dem_loai else "GROUP_ESSAY"
+        kieu_hien_thi = next(
+            (str(c.get("kieu_hien_thi") or "").strip().lower() for c in cac_cau_sap if c.get("kieu_hien_thi")),
+            "",
+        )
 
     return ExamUnit(
         unit_id=unit_id,
@@ -187,6 +194,7 @@ def _tao_exam_unit(
         dem_clo=dem_clo,
         dem_loai=dem_loai,
         so_lan_da_dung_max=so_lan_max,
+        kieu_hien_thi=kieu_hien_thi,
     )
 
 
