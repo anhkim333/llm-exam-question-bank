@@ -168,9 +168,9 @@ Một trong 5 dòng đầu của bảng là dòng tiêu đề dùng tên cột g
 
 Ví dụ đã lưu Đề 1, nay tải lên Đề 2:
 
-1. **Bước xem trước:** từng câu của Đề 2 được đối chiếu STS 2 tầng với toàn bộ câu đã lưu của học phần và gắn nhãn `MOI`, `NGHI_TRUNG` hoặc `TRUNG`.
-2. **Chọn câu lưu:** giao diện tích sẵn các câu `MOI`; bấm vào từng dòng trên bảng để xem đối chiếu chi tiết bên cột phải và tự quyết định giữ/bỏ.
-3. **Bước lưu:** tầng `import_data.py` lọc bỏ toàn bộ câu trùng mã băm SHA-256 (cả trùng với DB lẫn trùng nội bộ trong cùng file) trước khi mã hóa vector và ghi PostgreSQL.
+1. **Bước xem trước:** từng câu của Đề 2 được đối chiếu STS 2 tầng với toàn bộ câu đã lưu của học phần và gắn nhãn `MOI`, `NGHI_TRUNG` hoặc `TRUNG` (hiển thị độ tương đồng `%` kèm tooltip Cosine).
+2. **Chọn câu lưu:** câu đơn có 1 checkbox riêng; câu nhóm (`GROUP_MCQ`, `GROUP_ESSAY`, `TULUAN_CHUM`) được gom thành **1 checkbox duy nhất trên dòng đề dẫn Cha** và chỉ tự động tích chọn khi **100% ý con trong khối đều là `MOI`** (`Mới cả khối`). Giảng viên bấm vào bất kỳ dòng nào trên bảng để xem đối chiếu chi tiết bên cột phải và tự quyết định giữ/bỏ cả khối.
+3. **Bước lưu:** tầng `import_data.py` lọc bỏ câu trùng mã băm SHA-256 (cả trùng với DB lẫn trùng nội bộ trong cùng file) và đảm bảo **tính nguyên tử theo khối Cha–Con** (nếu dòng Cha hoặc bất kỳ ý Con nào lỗi/trùng mã băm thì bỏ qua toàn khối, không lưu nửa nhóm mồ côi) trước khi mã hóa vector và ghi PostgreSQL.
 
 ## 6. Các lỗi thường gặp & cách sửa
 

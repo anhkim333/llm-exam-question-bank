@@ -2,6 +2,8 @@
   'use strict';
 
   const API_BASE = 'http://127.0.0.1:8000';
+  const OPTS = ['A', 'B', 'C', 'D'];
+  const CLOS = ['CLO1', 'CLO2', 'CLO3', 'CLO4'];
   const state = { courses: [], chapters: [], blooms: [], selectedCourse: '', activeView: 'm1' };
   const listeners = [];
 
@@ -10,6 +12,25 @@
     String(v ?? '').replace(/[&<>"']/g, (c) => (
       { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]
     ));
+  const partLetter = (idx) => (idx >= 0 && idx < 26 ? String.fromCharCode(97 + idx) : `y${idx + 1}`);
+
+  function parseOptionalWeight(raw, prefix = '') {
+    const str = String(raw ?? '').trim();
+    if (!str) return null;
+    const val = Number(str.replace(',', '.'));
+    if (!Number.isFinite(val) || val <= 0) {
+      throw new Error(`${prefix}Trọng số điểm phải là số lớn hơn 0.`);
+    }
+    return val;
+  }
+
+  function parseNullableInt(raw) {
+    if (raw === null || raw === undefined || typeof raw === 'boolean') return null;
+    const str = String(raw).trim();
+    if (!str) return null;
+    const n = Number(str);
+    return Number.isInteger(n) ? n : null;
+  }
 
   function formatQuestionTypeLabel(loaiCau, kieuHienThi = '') {
     const loai = String(loaiCau || '').trim().toUpperCase();
@@ -160,7 +181,7 @@
 
   async function refreshCatalog(preferCode) {
     const [overview, catalog] = await Promise.all([api('/api/tong-quan'), api('/api/danh-muc')]);
-    $('total-questions').textContent = `${overview.tong_cau_hoi ?? 0} câu`;
+    $('total-questions').textContent = `Tổng kho: ${overview.tong_cau_hoi ?? 0} câu`;
     state.courses = catalog.mon_hoc || [];
     state.chapters = catalog.chuong || [];
     state.blooms = catalog.bloom || [];
@@ -218,6 +239,10 @@
       el.setSelectionRange(nextPos, nextPos);
     }
     el.dispatchEvent(new Event('input', { bubbles: true }));
+  }
+
+  function isSymbolPopoverOpen() {
+    return Boolean(symPopoverEl && !symPopoverEl.classList.contains('is-hidden'));
   }
 
   function closeSymbolPopover() {
@@ -311,6 +336,9 @@
   }
 
   async function initApp() {
+    document.addEventListener('mousedown', (e) => {
+      if (e.target.closest('.sym-btn')) e.preventDefault();
+    });
     document.querySelectorAll('.nav-btn').forEach((b) =>
       b.addEventListener('click', () => switchView(b.dataset.view))
     );
@@ -337,6 +365,11 @@
   window.SQB = {
     $,
     esc,
+    OPTS,
+    CLOS,
+    partLetter,
+    parseOptionalWeight,
+    parseNullableInt,
     formatQuestionTypeLabel,
     formatSimilarityPct,
     formatVnDateTime,
@@ -352,6 +385,7 @@
     switchView,
     SYMBOL_GROUPS,
     insertAtCursor,
+    isSymbolPopoverOpen,
     toggleSymbolPopover,
     closeSymbolPopover,
   };

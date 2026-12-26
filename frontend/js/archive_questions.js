@@ -2,12 +2,10 @@
   'use strict';
 
   const {
-    $, esc, formatQuestionTypeLabel, state, api, toast, setBusy, refreshCatalog, onCatalogChange,
-    toggleSymbolPopover, closeSymbolPopover,
+    $, esc, OPTS, CLOS, partLetter, parseOptionalWeight, formatQuestionTypeLabel, state, api, toast, setBusy,
+    refreshCatalog, onCatalogChange, isSymbolPopoverOpen, toggleSymbolPopover, closeSymbolPopover,
   } = window.SQB;
 
-  const OPTS = ['A', 'B', 'C', 'D'];
-  const CLOS = ['CLO1', 'CLO2', 'CLO3', 'CLO4'];
   const PAGE_SIZE = 20;
   const MAX_LEN = 5000;
   const DEFAULT_BLOOMS = [
@@ -16,7 +14,7 @@
   ];
 
   let activeArchiveTab = 'questions';
-  let lastCourse = '';
+  let lastCourse = null;
   let currentPage = 1;
   let totalPages = 0;
   let showAnswers = false;
@@ -26,7 +24,6 @@
   let editSaving = false;
   let backdropMouseDown = false;
 
-  const partLetter = (idx) => (idx >= 0 && idx < 26 ? String.fromCharCode(97 + idx) : `y${idx + 1}`);
   const isQuestionsVisible = () => state.activeView === 'archive' && activeArchiveTab === 'questions';
   const getBloomsList = () => (state.blooms.length ? state.blooms : DEFAULT_BLOOMS);
   const findUnitById = (id) => (lastPayload?.danh_sach || []).find((x) => Number(x.ma_cau_hoi) === Number(id)) || null;
@@ -194,14 +191,6 @@
   }
 
   /* ---- Modal Sửa & Xóa mềm đơn vị câu hỏi ---- */
-
-  function parseOptionalWeight(raw, prefix = '') {
-    const str = String(raw ?? '').trim();
-    if (!str) return null;
-    const val = Number(str.replace(',', '.'));
-    if (!Number.isFinite(val) || val <= 0) throw new Error(`${prefix}Trọng số điểm phải lớn hơn 0.`);
-    return val;
-  }
 
   function renderChapterSelectHtml(maMon, selectedChapterId) {
     const chaps = state.chapters.filter((c) => c.ma_mon_hoc === maMon);
@@ -412,6 +401,9 @@
       closeEditModal(true);
       const vecNote = res.da_tinh_lai_vector ? ' (đã cập nhật vector ngữ nghĩa)' : '';
       toast(`Đã lưu thay đổi câu hỏi${vecNote}.`, 'ok');
+      window.dispatchEvent(new CustomEvent('sqb:question-mutated', {
+        detail: { action: 'update', ma_cau_hoi: targetId },
+      }));
       await refreshCatalog();
       await loadBank(targetPage);
     } catch (err) {
@@ -449,6 +441,9 @@
           : `Đã ẩn câu hỏi ${item.ma_hien_thi}.`,
         'ok'
       );
+      window.dispatchEvent(new CustomEvent('sqb:question-mutated', {
+        detail: { action: 'delete', ma_cau_hoi: item.ma_cau_hoi },
+      }));
       await refreshCatalog();
       await loadBank(targetPage);
     } catch (err) {
@@ -511,7 +506,7 @@
       $('btn-bank-edit-close')?.addEventListener('click', () => closeEditModal());
       $('btn-bank-edit-cancel')?.addEventListener('click', () => closeEditModal());
       editModal.addEventListener('mousedown', (e) => {
-        backdropMouseDown = e.target === editModal;
+        backdropMouseDown = e.target === editModal && !isSymbolPopoverOpen();
       });
       editModal.addEventListener('click', (e) => {
         if (backdropMouseDown && e.target === editModal) closeEditModal();
@@ -519,8 +514,7 @@
       });
       document.addEventListener('keydown', (e) => {
         if (e.key !== 'Escape' || !editingItem) return;
-        const symOpen = document.querySelector('.sym-popover:not(.is-hidden)');
-        if (!symOpen) closeEditModal();
+        if (!isSymbolPopoverOpen()) closeEditModal();
       });
     }
 

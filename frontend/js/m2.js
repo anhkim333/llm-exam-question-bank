@@ -5,7 +5,7 @@
     $, esc, formatQuestionTypeLabel, formatSimilarityPct, state, api, toast, setBusy, onCatalogChange,
     toggleSymbolPopover, closeSymbolPopover,
   } = window.SQB;
-  let lastCourse = '';
+  let lastCourse = null;
   const LABEL = {
     RAT_LIEN_QUAN: { cls: 'badge-ok', text: 'Rất liên quan' },
     LIEN_QUAN: { cls: 'badge-warn', text: 'Liên quan' },
@@ -117,6 +117,9 @@
       lastCourse = state.selectedCourse;
       syncChapterSelect(changed);
       if (changed) renderEmpty();
+    });
+    window.addEventListener('sqb:question-mutated', () => {
+      renderEmpty();
     });
     $('m2-form').addEventListener('click', (e) => {
       const symBtn = e.target.closest('.sym-btn[data-sym-target]');

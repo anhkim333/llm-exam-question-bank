@@ -6,10 +6,10 @@ Hệ thống quản lý ngân hàng câu hỏi thi thông minh: phát hiện câ
 
 | Module | Chức năng chính | Giao diện sử dụng |
 | --- | --- | --- |
-| 1. Nhập liệu & kiểm tra trùng (STS) | Nhập từng câu (MCQ / Tự luận, câu đơn & nhóm Cha–Con), import `.xlsx`/`.docx`; kiểm tra trùng 2 tầng SHA-256 Hash → Cosine trên pgvector kèm hậu kiểm bẫy | Web, API |
+| 1. Nhập liệu & kiểm tra trùng (STS) | Nhập từng câu 6 dạng (MCQ đơn / nhiều ý Type K / chùm, Tự luận đơn / nhiều ý / chùm), import `.xlsx`/`.docx` gom khối nguyên tử; quét trùng 2 tầng SHA-256 Hash → Cosine trên pgvector kèm hậu kiểm bẫy, hỗ trợ Real-time Auto-STS chạy ngầm và hiển thị độ tương đồng `%` | Web, API |
 | 2. Tìm kiếm liên quan (STR) | Tra cứu ngữ nghĩa trong học phần đang chọn trên Web (API hỗ trợ lọc theo học phần hoặc toàn bộ); lọc cứng Chương/Loại câu; xếp hạng tinh theo độ tương đồng, Bloom và CLO | Web, API |
-| 3. Sinh đề thi tự động | Chọn câu theo ma trận (Bloom, nhiều chương, CLO, loại câu; hỗ trợ khối nguyên tử cho câu nhiều ý), tránh trùng ý trong đề, loại trừ N đề gần nhất, đảo nhiều mã đề, xuất Word biểu mẫu UNETI hoặc gói ZIP | Web, API |
-| Kho lưu trữ *(Tab Web)* | Gồm 2 sub-tab: **Kho câu hỏi** (lọc theo Chương, Bloom, Loại câu, từ khóa/ký hiệu `ILIKE`, phân trang theo đơn vị gốc, Sửa nội dung/metadata có tự động re-embed và Xóa mềm an toàn giữ nguyên đề cũ) và **Kho đề thi** (xem lại, xuất Đề/Đáp án/ZIP `1..20` mã, xóa đề, nút 1 chạm **Dùng lại ma trận** sang Module 3) | Web |
+| 3. Sinh đề thi tự động | Chọn câu theo ma trận (Bloom, nhiều chương, CLO, loại câu; hỗ trợ khối nguyên tử cho câu nhiều ý/chùm), tránh trùng ý trong đề, loại trừ N đề gần nhất, đảo nhiều mã đề, xuất Word biểu mẫu UNETI (khung hộp ngữ liệu câu chùm, bảng đáp án trắc nghiệm dàn ngang 2–3 hàng) hoặc gói ZIP | Web, API |
+| Kho lưu trữ *(Tab Web)* | Gồm 2 sub-tab: **Kho câu hỏi** (lọc theo Chương, Bloom, Loại câu, từ khóa/ký hiệu `ILIKE`, phân trang theo đơn vị gốc, Sửa nội dung/metadata tự động re-embed, Xóa mềm an toàn giữ nguyên đề cũ & đồng bộ tức thời sang các tab khác) và **Kho đề thi** (xem lại, **Trộn xem trước** nhiều mã đề `101..120`, xuất Đề/Đáp án/ZIP `1..20` mã, xóa đề, nút 1 chạm **Dùng lại ma trận** sang Module 3) | Web |
 
 ## Yêu cầu môi trường
 
@@ -108,7 +108,7 @@ File mẫu gồm **94 câu** (69 trắc nghiệm, 25 tự luận) thuộc 7 chư
 
 ## Kiểm thử (Offline)
 
-Bộ test dùng Dependency Injection nên không cần bật Docker hay nạp mô hình AI (hiện có **120 passed**):
+Bộ test dùng Dependency Injection nên không cần bật Docker hay nạp mô hình AI (hiện có **133 passed**):
 
 ```powershell
 .venv\Scripts\python.exe -m pytest tests/ -q

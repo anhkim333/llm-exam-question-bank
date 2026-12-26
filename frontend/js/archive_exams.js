@@ -2,11 +2,10 @@
   'use strict';
 
   const {
-    $, esc, formatVnDateTime, state, api, downloadFile, toast, setBusy,
+    $, esc, OPTS, parseNullableInt, formatVnDateTime, state, api, downloadFile, toast, setBusy,
     onCatalogChange, currentCourseObj, switchView, examUi, applyExamMatrix,
   } = window.SQB;
 
-  const OPTS = ['A', 'B', 'C', 'D'];
   const MAX_SHUFFLE_TRIES = 20;
   const FIXED_OPT_RE = new RegExp(
     '\\b('
@@ -33,9 +32,13 @@
   let savedVariantCount = 3;
   let shuffledState = null;
   let activeSavedVariant = 'goc';
-  let lastCourse = '';
+  let savedDetailStale = false;
+  let lastCourse = null;
   let listReqId = 0;
   let detailReqId = 0;
+
+  const isExamsVisible = () =>
+    state.activeView === 'archive' && !$('archive-exams')?.classList.contains('is-hidden');
 
   function resetSavedShuffle() {
     shuffledState = null;
@@ -50,12 +53,6 @@
       .toLowerCase()
       .replace(/\s+/g, ' ')
       .trim();
-  }
-
-  function parseNullableInt(val) {
-    if (val === null || val === undefined || val === '') return null;
-    const n = Number(val);
-    return Number.isInteger(n) ? n : null;
   }
 
   function canShuffleOptions(luaChon) {
@@ -325,6 +322,7 @@
     if (!targetCourse) {
       savedList = [];
       currentSaved = null;
+      savedDetailStale = false;
       resetSavedShuffle();
       renderSavedList();
       renderEmptySavedPreview();
@@ -338,6 +336,7 @@
       savedList = Array.isArray(res.danh_sach) ? res.danh_sach : [];
       if (currentSaved && !savedList.some((d) => d.ma_de_thi === currentSaved.ma_de_thi)) {
         currentSaved = null;
+        savedDetailStale = false;
         resetSavedShuffle();
         renderEmptySavedPreview();
       }
@@ -352,12 +351,14 @@
     }
   }
 
-  async function handleOpenExam(examId, btn) {
-    if (btn.disabled || previewBusy) return;
+  async function handleOpenExam(examId, btn = null) {
+    if (btn?.disabled || previewBusy) return;
     const targetCourse = state.selectedCourse;
     const reqId = ++detailReqId;
+    savedDetailStale = false;
     previewBusy = true;
-    setBusy(btn, true, 'Đang mở...');
+    if (btn) setBusy(btn, true, 'Đang mở...');
+    else if (currentSaved) renderSavedPreview();
     try {
       const detail = await api(`/api/de-thi/${encodeURIComponent(examId)}`);
       if (reqId !== detailReqId || state.selectedCourse !== targetCourse) return;
@@ -367,10 +368,12 @@
       renderSavedList();
       renderSavedPreview();
     } catch (err) {
+      if (reqId === detailReqId && currentSaved?.ma_de_thi === examId) savedDetailStale = true;
       toast(err.message, 'err');
     } finally {
       previewBusy = false;
-      setBusy(btn, false);
+      if (btn) setBusy(btn, false);
+      else if (currentSaved) renderSavedPreview();
     }
   }
 
@@ -407,6 +410,7 @@
       await api(`/api/de-thi/${encodeURIComponent(examId)}`, { method: 'DELETE' });
       if (currentSaved?.ma_de_thi === examId) {
         currentSaved = null;
+        savedDetailStale = false;
         resetSavedShuffle();
         renderEmptySavedPreview();
       }
@@ -444,6 +448,9 @@
     const varInput = $('saved-variants');
     const soMa = examUi.normalizeVariantCount(varInput ? varInput.value : savedVariantCount, 3);
     savedVariantCount = soMa;
+    if (shuffledState && shuffledState.cacMaDe.length !== soMa) {
+      resetSavedShuffle();
+    }
     if (varInput) {
       varInput.value = String(soMa);
       varInput.disabled = true;
@@ -506,15 +513,37 @@
       lastCourse = state.selectedCourse;
       if (changed) {
         currentSaved = null;
+        savedDetailStale = false;
         resetSavedShuffle();
         renderEmptySavedPreview();
         loadSavedExams();
       }
     });
 
+    window.addEventListener('sqb:question-mutated', () => {
+      resetSavedShuffle();
+      if (!currentSaved?.ma_de_thi) return;
+      savedDetailStale = true;
+      if (isExamsVisible()) {
+        handleOpenExam(currentSaved.ma_de_thi);
+      } else {
+        renderSavedPreview();
+      }
+    });
+
     document.addEventListener('sqb:exam-saved', () => loadSavedExams());
     document.addEventListener('sqb:archivetab', (e) => {
-      if (e.detail?.tab === 'exams') loadSavedExams();
+      if (e.detail?.tab === 'exams') {
+        loadSavedExams();
+        if (savedDetailStale && currentSaved?.ma_de_thi) {
+          handleOpenExam(currentSaved.ma_de_thi);
+        }
+      }
+    });
+    document.addEventListener('sqb:view', (e) => {
+      if (e.detail?.view === 'archive' && isExamsVisible() && savedDetailStale && currentSaved?.ma_de_thi) {
+        handleOpenExam(currentSaved.ma_de_thi);
+      }
     });
 
     $('btn-reload-exams').addEventListener('click', () => loadSavedExams($('btn-reload-exams')));
@@ -542,10 +571,21 @@
 
     $('saved-exam-preview').addEventListener('input', (e) => {
       if (e.target.id === 'saved-variants') {
-        const raw = e.target.value.trim();
-        if (!raw) return;
-        const n = Number(raw);
+        if (previewBusy) return;
+        const raw = e.target.value;
+        const trimmed = raw.trim();
+        const n = trimmed ? Number(trimmed) : NaN;
         if (Number.isInteger(n) && n >= 1 && n <= 20) savedVariantCount = n;
+        if (shuffledState && (!Number.isInteger(n) || n !== shuffledState.cacMaDe.length)) {
+          resetSavedShuffle();
+          renderSavedPreview();
+          const nextInput = $('saved-variants');
+          if (nextInput) {
+            nextInput.value = raw;
+            nextInput.focus();
+            try { nextInput.setSelectionRange(raw.length, raw.length); } catch (_) {}
+          }
+        }
       }
     });
 
@@ -564,8 +604,13 @@
           e.target.value = String(savedVariantCount);
           return;
         }
-        savedVariantCount = examUi.normalizeVariantCount(e.target.value, 3);
-        e.target.value = String(savedVariantCount);
+        const nextCount = examUi.normalizeVariantCount(e.target.value, 3);
+        savedVariantCount = nextCount;
+        e.target.value = String(nextCount);
+        if (shuffledState && shuffledState.cacMaDe.length !== nextCount) {
+          resetSavedShuffle();
+          renderSavedPreview();
+        }
       }
     });
   }

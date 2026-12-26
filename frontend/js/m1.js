@@ -2,12 +2,10 @@
   'use strict';
 
   const {
-    $, esc, formatQuestionTypeLabel, formatSimilarityPct, isAbortError, state, api, toast, setBusy,
-    refreshCatalog, onCatalogChange, toggleSymbolPopover, closeSymbolPopover,
+    $, esc, OPTS, CLOS, partLetter, parseOptionalWeight, formatQuestionTypeLabel, formatSimilarityPct,
+    isAbortError, state, api, toast, setBusy, refreshCatalog, onCatalogChange, toggleSymbolPopover, closeSymbolPopover,
   } = window.SQB;
 
-  const OPTS = ['A', 'B', 'C', 'D'];
-  const CLOS = ['CLO1', 'CLO2', 'CLO3', 'CLO4'];
   const BLOOMS = [[1, 'Nhận biết'], [2, 'Thông hiểu'], [3, 'Vận dụng'], [4, 'Vận dụng cao']];
   const MAX_LEN = 5000;
   const MIN_CHILDREN = 1;
@@ -60,7 +58,7 @@
   const manualState = { baseType: 'MCQ', structure: 'single', nextChildUid: 1, children: [] };
   let importBlocks = [];
   let importFilter = 'ALL';
-  let lastCourse = '';
+  let lastCourse = null;
   let manualChecking = false;
   let autoStsTimer = null;
   let autoStsAbortCtrl = null;
@@ -72,8 +70,7 @@
   /* ---- Pure helpers ---- */
 
   const getMode = () => ({ ...MODE_DEFAULTS, ...(MODE_CONFIG[`${manualState.baseType}:${manualState.structure}`] || MODE_CONFIG['MCQ:single']) });
-  const letterTag = (idx) => (idx < 26 ? String.fromCharCode(97 + idx) : `y${idx + 1}`);
-  const formatChildLabel = (mode, idx) => (mode.childPrefix === 'Ý' ? `Ý ${letterTag(idx)})` : `${mode.childPrefix} ${idx + 1}`);
+  const formatChildLabel = (mode, idx) => (mode.childPrefix === 'Ý' ? `Ý ${partLetter(idx)})` : `${mode.childPrefix} ${idx + 1}`);
   const createEmptyChild = (uid) => ({
     uid, noi_dung: '', lua_chon: { A: '', B: '', C: '', D: '' },
     dap_an_mcq: 'A', dap_an_essay: '', bloom: 1, clo: '', trong_so: '', stsResult: null,
@@ -87,12 +84,15 @@
   };
   const isBlockAllNew = (b) => b.childItems.length > 0 && b.childItems.every((c) => getStsStatus(c) === 'MOI');
 
-  function parseOptionalWeight(raw, prefix = '') {
-    const str = String(raw ?? '').trim();
-    if (!str) return null;
-    const val = Number(str.replace(',', '.'));
-    if (!Number.isFinite(val) || val <= 0) throw new Error(`${prefix}Trọng số điểm phải là số lớn hơn 0.`);
-    return val;
+  function getSingleMcqText(mode = getMode()) {
+    if (mode.loai_cau !== 'MCQ') return '';
+    const key = document.querySelector('input[name="q-correct"]:checked')?.value || 'A';
+    return $(`opt-${key}`)?.value.trim() || '';
+  }
+
+  function getChildMcqText(child) {
+    if (manualState.baseType !== 'MCQ') return '';
+    return String(child?.lua_chon?.[child.dap_an_mcq || 'A'] || '').trim();
   }
 
   function extractAnswer(isMcq, rawOpts, dapAnMcq, dapAnEssay, prefix = '') {
@@ -218,24 +218,37 @@
 
   /* ---- Hiển thị cột phải STS ---- */
 
-  const formatCosineTitle = (cos) => {
+  const cosineTitleAttr = (cos) => {
     if (cos == null || cos === '') return '';
     const n = Number(cos);
-    return Number.isFinite(n) ? `Cosine ${n.toFixed(4)}` : '';
+    return Number.isFinite(n) ? ` title="${esc(`Cosine ${n.toFixed(4)}`)}"` : '';
   };
 
   const renderBadge = (status, cos) => {
     if (!status || !STATUS_META[status]) return '<span class="badge badge-neutral">Chưa kiểm tra</span>';
     const pct = formatSimilarityPct(cos);
-    const title = formatCosineTitle(cos);
-    const titleAttr = title ? ` title="${esc(title)}"` : '';
-    return `<span class="badge ${esc(STATUS_META[status].cls)}"${titleAttr}>${esc(STATUS_META[status].short)}${pct ? esc(` (${pct})`) : ''}</span>`;
+    return `<span class="badge ${esc(STATUS_META[status].cls)}"${cosineTitleAttr(cos)}>${esc(STATUS_META[status].short)}${pct ? esc(` (${pct})`) : ''}</span>`;
   };
 
   function updateChildBadgeDom(uid, stsResult) {
     const slot = $('q-children-list')?.querySelector(`[data-child-badge="${CSS.escape(String(uid))}"]`);
     if (!slot) return;
     slot.innerHTML = stsResult?.ket_luan ? renderBadge(stsResult.ket_luan, stsResult.diem_cao_nhat) : '';
+  }
+
+  function clearChildStsResults() {
+    manualState.children.forEach((c) => {
+      if (c.stsResult) {
+        c.stsResult = null;
+        updateChildBadgeDom(c.uid, null);
+      }
+    });
+  }
+
+  function invalidateChildSts(child) {
+    child.stsResult = null;
+    updateChildBadgeDom(child.uid, null);
+    autoStsSigMap.delete(`child:${child.uid}`);
   }
 
   function renderStsEmpty() {
@@ -252,8 +265,6 @@
     if (!data) return renderStsEmpty();
     const meta = STATUS_META[data.ket_luan] || STATUS_META.MOI;
     const maxPct = formatSimilarityPct(data.diem_cao_nhat) || '—';
-    const maxTitle = formatCosineTitle(data.diem_cao_nhat);
-    const maxTitleAttr = maxTitle ? ` title="${esc(maxTitle)}"` : '';
     const list = data.ung_vien || [];
 
     const metaText = `Thuật toán: ${data.thuat_toan || 'COSINE'}`;
@@ -269,15 +280,13 @@
           const b = STATUS_META[u.ket_luan] || STATUS_META.MOI;
           const tags = [u.ten_chuong, u.ten_muc_do, u.clo].filter(Boolean).join(' · ');
           const uPct = formatSimilarityPct(u.diem_cosine) || '0.0%';
-          const uTitle = formatCosineTitle(u.diem_cosine);
-          const uTitleAttr = uTitle ? ` title="${esc(uTitle)}"` : '';
-          return `<div class="item-card"><div class="row-between wrap"><span class="badge ${esc(b.cls)}"${uTitleAttr}>${esc(u.ma_hien_thi || '#' + u.ma_cau_hoi)} · ${esc(uPct)} tương đồng</span><span class="muted">${esc(tags)}</span></div>${u.noi_dung_cha ? `<div class="sts-parent-ctx"><b>Ngữ cảnh Cha:</b> ${esc(u.noi_dung_cha)}</div>` : ''}<p class="item-text">${esc(u.noi_dung)}</p>${(u.ly_do_bay || []).length ? `<div class="trap-line">Cảnh báo: ${esc(u.ly_do_bay.join(' · '))}</div>` : ''}</div>`;
+          return `<div class="item-card"><div class="row-between wrap"><span class="badge ${esc(b.cls)}"${cosineTitleAttr(u.diem_cosine)}>${esc(u.ma_hien_thi || '#' + u.ma_cau_hoi)} · ${esc(uPct)} tương đồng</span><span class="muted">${esc(tags)}</span></div>${u.noi_dung_cha ? `<div class="sts-parent-ctx"><b>Ngữ cảnh Cha:</b> ${esc(u.noi_dung_cha)}</div>` : ''}<p class="item-text">${esc(u.noi_dung)}</p>${(u.ly_do_bay || []).length ? `<div class="trap-line">Cảnh báo: ${esc(u.ly_do_bay.join(' · '))}</div>` : ''}</div>`;
         }).join('')
       : '<p class="muted">Không tìm thấy câu hỏi tương đồng nào trong học phần này.</p>';
 
     $('sts-panel').innerHTML = `
       ${contextLabel ? `<div class="mode-note">Đang đối chiếu: <b>${esc(contextLabel)}</b></div>` : ''}
-      <div class="summary-bar"><span class="badge ${esc(meta.cls)}">${esc(meta.text)}</span><span>Độ tương đồng cao nhất: <b${maxTitleAttr}>${esc(maxPct)}</b></span></div>
+      <div class="summary-bar"><span class="badge ${esc(meta.cls)}">${esc(meta.text)}</span><span>Độ tương đồng cao nhất: <b${cosineTitleAttr(data.diem_cao_nhat)}>${esc(maxPct)}</b></span></div>
       ${trapHtml}
       <div class="stack-sm">${cards}</div>`;
   }
@@ -293,8 +302,6 @@
     const cards = results.map((r) => {
       const b = STATUS_META[r.data?.ket_luan] || STATUS_META.MOI;
       const maxPct = formatSimilarityPct(r.data?.diem_cao_nhat);
-      const maxTitle = formatCosineTitle(r.data?.diem_cao_nhat);
-      const maxTitleAttr = maxTitle ? ` title="${esc(maxTitle)}"` : '';
       const badgeText = maxPct ? `${b.short} · ${maxPct}` : b.short;
       const top = (r.data?.ung_vien || [])[0];
       const candHtml = top
@@ -302,7 +309,7 @@
            <p class="item-text small-text"><b>Gần nhất (${esc(top.ma_hien_thi || '#' + top.ma_cau_hoi)}):</b> ${esc(top.noi_dung)}</p>
            ${(top.ly_do_bay || []).length ? `<div class="trap-line">Cảnh báo: ${esc(top.ly_do_bay.join(' · '))}</div>` : ''}`
         : '<p class="muted small-text">Không tìm thấy câu hỏi tương đồng trong học phần này.</p>';
-      return `<div class="item-card"><div class="row-between wrap"><b>${esc(r.label)}</b><span class="badge ${esc(b.cls)}"${maxTitleAttr}>${esc(badgeText)}</span></div>${candHtml}</div>`;
+      return `<div class="item-card"><div class="row-between wrap"><b>${esc(r.label)}</b><span class="badge ${esc(b.cls)}"${cosineTitleAttr(r.data?.diem_cao_nhat)}>${esc(badgeText)}</span></div>${candHtml}</div>`;
     }).join('');
 
     $('sts-panel').innerHTML = `
@@ -351,8 +358,7 @@
     if (!mode.isGroup) {
       const noi_dung = $('q-content').value.trim();
       if (noi_dung.length < AUTO_STS_MIN_LEN || !HAS_ALNUM_RE.test(noi_dung)) return null;
-      const key = document.querySelector('input[name="q-correct"]:checked')?.value || 'A';
-      const dap_an_mcq = mode.loai_cau === 'MCQ' ? $(`opt-${key}`).value.trim() : '';
+      const dap_an_mcq = getSingleMcqText(mode);
       return {
         key: 'single',
         childUid: null,
@@ -371,7 +377,7 @@
     const noi_dung = String(child.noi_dung || '').trim();
     if (noi_dung.length < AUTO_STS_MIN_LEN || !HAS_ALNUM_RE.test(noi_dung)) return null;
     const noi_dung_cha = $('q-content').value.trim();
-    const dap_an_mcq = manualState.baseType === 'MCQ' ? String(child.lua_chon?.[child.dap_an_mcq || 'A'] || '').trim() : '';
+    const dap_an_mcq = getChildMcqText(child);
     return {
       key: `child:${child.uid}`,
       childUid: child.uid,
@@ -383,9 +389,29 @@
     };
   }
 
+  function cleanupInvalidAutoSts(childUid = null) {
+    if (manualChecking || !isManualViewActive()) return;
+    if (!getMode().isGroup) {
+      if (!autoStsSigMap.has('single')) renderStsEmpty();
+      return;
+    }
+    if (childUid == null) return;
+    const key = `child:${childUid}`;
+    if (autoStsSigMap.has(key)) return;
+    const child = manualState.children.find((c) => c.uid === childUid);
+    if (child && child.stsResult) {
+      child.stsResult = null;
+      updateChildBadgeDom(child.uid, null);
+    }
+    renderStsEmpty();
+  }
+
   async function runAutoStsCheck(childUid = null) {
     const target = buildAutoStsTarget(childUid);
-    if (!target) return;
+    if (!target) {
+      cleanupInvalidAutoSts(childUid);
+      return;
+    }
     if (autoStsSigMap.get(target.key) === target.sig) return;
 
     cancelAutoSts();
@@ -437,6 +463,11 @@
 
   function scheduleAutoSts(childUid = null, delayMs = AUTO_STS_DEBOUNCE_MS) {
     cancelAutoSts();
+    const target = buildAutoStsTarget(childUid);
+    if (!target) {
+      cleanupInvalidAutoSts(childUid);
+      return;
+    }
     if (delayMs <= 0) {
       runAutoStsCheck(childUid);
       return;
@@ -483,6 +514,7 @@
   }
 
   function renderChildrenList() {
+    closeSymbolPopover();
     const mode = getMode();
     $('q-children-list').innerHTML = mode.isGroup
       ? manualState.children.map((c, i) => renderChildCardHtml(c, i, mode, manualState.children.length > MIN_CHILDREN)).join('')
@@ -512,6 +544,7 @@
       fillDefaultChildren();
       renderChildrenList();
     }
+    renderStsEmpty();
   }
 
   function clearDraft() {
@@ -530,6 +563,12 @@
     renderStsEmpty();
   }
 
+  function setChildCheckBtnsDisabled(disabled) {
+    $('q-children-list')?.querySelectorAll('[data-action="check-child-sts"]').forEach((b) => {
+      b.disabled = disabled;
+    });
+  }
+
   async function runManualStsCheck(entries, triggerBtn, busyLabel) {
     cancelAutoSts();
     const targetCourse = state.selectedCourse;
@@ -540,7 +579,7 @@
     manualChecking = true;
     setBusy(triggerBtn, true, busyLabel);
     $('btn-check-sts').disabled = true;
-    if (isGroup) renderChildrenList();
+    if (isGroup) setChildCheckBtnsDisabled(true);
     try {
       for (const entry of entries) {
         if (state.selectedCourse !== targetCourse) return;
@@ -550,10 +589,12 @@
         if (state.selectedCourse !== targetCourse) return;
         const sigKey = entry.child ? `child:${entry.child.uid}` : 'single';
         autoStsSigMap.set(sigKey, buildStsSignature(targetCourse, isGroup ? parentText : '', entry.noi_dung, entry.dap_an_mcq));
-        if (entry.child) entry.child.stsResult = res;
+        if (entry.child) {
+          entry.child.stsResult = res;
+          updateChildBadgeDom(entry.child.uid, res);
+        }
         results.push({ label: entry.label, data: res });
       }
-      if (isGroup) renderChildrenList();
       if (results.length === 1) renderStsResult(results[0].data, results[0].label);
       else renderMultiChildStsSummary(results);
     } catch (err) {
@@ -561,8 +602,8 @@
     } finally {
       manualChecking = false;
       $('btn-check-sts').disabled = false;
+      if (isGroup) setChildCheckBtnsDisabled(false);
       setBusy(triggerBtn, false);
-      if (isGroup) renderChildrenList();
     }
   }
 
@@ -574,14 +615,12 @@
     if (!mode.isGroup) {
       const noi_dung = $('q-content').value.trim();
       if (!noi_dung) return toast('Nhập nội dung câu hỏi trước khi kiểm tra.', 'err');
-      const key = document.querySelector('input[name="q-correct"]:checked')?.value || 'A';
-      const dap_an_mcq = mode.loai_cau === 'MCQ' ? $(`opt-${key}`).value.trim() : '';
-      return runManualStsCheck([{ noi_dung, dap_an_mcq, label: '' }], triggerBtn, 'Đang kiểm tra...');
+      return runManualStsCheck([{ noi_dung, dap_an_mcq: getSingleMcqText(mode), label: '' }], triggerBtn, 'Đang kiểm tra...');
     }
 
     const toEntry = (child, idx) => ({
       child, label: formatChildLabel(mode, idx), noi_dung: String(child.noi_dung || '').trim(),
-      dap_an_mcq: manualState.baseType === 'MCQ' ? String(child.lua_chon?.[child.dap_an_mcq || 'A'] || '').trim() : '',
+      dap_an_mcq: getChildMcqText(child),
     });
 
     if (childUid != null) {
@@ -651,7 +690,7 @@
       : renderBadge(null);
     const isChum = Boolean(b.isChum);
     const parentRow = `<tr class="row-group-parent" data-block-id="${b.blockId}" data-role="parent"><td><input type="checkbox" data-block-check="${b.blockId}" ${b.selected ? 'checked' : ''} /></td><td>${esc(b.parentItem?.thu_tu ?? b.maNhom)}</td><td class="cell-text">[${esc(b.maNhom)}] ${esc(pText)}</td><td><span class="badge badge-neutral">${esc(b.groupKindLabel)}</span></td><td>${pBadge}</td></tr>`;
-    const childRows = b.childItems.map((it, idx) => `<tr class="row-group-child" data-block-id="${b.blockId}" data-child-idx="${idx}"><td></td><td class="muted">${esc(it.thu_tu)}</td><td class="cell-child-content cell-text"><span class="child-indent-tag">&#8627; ${esc(isChum ? `Câu ${idx + 1}:` : `${letterTag(idx)})`)}</span>${esc(it.cau_hoi.noi_dung)}</td><td class="muted">${esc(resolveKindLabel(it.cau_hoi))}</td><td>${renderBadge(getStsStatus(it), it.kiem_tra_sts?.diem_cao_nhat)}</td></tr>`).join('');
+    const childRows = b.childItems.map((it, idx) => `<tr class="row-group-child" data-block-id="${b.blockId}" data-child-idx="${idx}"><td></td><td class="muted">${esc(it.thu_tu)}</td><td class="cell-child-content cell-text"><span class="child-indent-tag">&#8627; ${esc(isChum ? `Câu ${idx + 1}:` : `${partLetter(idx)})`)}</span>${esc(it.cau_hoi.noi_dung)}</td><td class="muted">${esc(resolveKindLabel(it.cau_hoi))}</td><td>${renderBadge(getStsStatus(it), it.kiem_tra_sts?.diem_cao_nhat)}</td></tr>`).join('');
     return parentRow + childRows;
   }
 
@@ -774,6 +813,7 @@
       if (OPTS.includes(k)) {
         child.lua_chon[k] = e.target.value;
         if (e.type === 'input' && manualState.baseType === 'MCQ' && (child.dap_an_mcq || 'A') === k) {
+          invalidateChildSts(child);
           autoStsLastActiveChildUid = child.uid;
           scheduleAutoSts(child.uid, AUTO_STS_DEBOUNCE_MS);
         }
@@ -782,15 +822,12 @@
       child.bloom = Number(e.target.value) || 1;
     } else {
       child[field] = e.target.value;
-      if (field === 'noi_dung') {
-        child.stsResult = null;
-        updateChildBadgeDom(child.uid, null);
-        autoStsSigMap.delete(`child:${child.uid}`);
-        if (e.type === 'input') {
-          autoStsLastActiveChildUid = child.uid;
-          scheduleAutoSts(child.uid, AUTO_STS_DEBOUNCE_MS);
-        }
+      if (field === 'noi_dung' && e.type === 'input') {
+        invalidateChildSts(child);
+        autoStsLastActiveChildUid = child.uid;
+        scheduleAutoSts(child.uid, AUTO_STS_DEBOUNCE_MS);
       } else if (field === 'dap_an_mcq' && e.type === 'change' && manualState.baseType === 'MCQ') {
+        invalidateChildSts(child);
         autoStsLastActiveChildUid = child.uid;
         scheduleAutoSts(child.uid, AUTO_STS_DEBOUNCE_MS);
       }
@@ -799,14 +836,21 @@
 
   function initM1() {
     renderManualMode();
-    renderStsEmpty();
 
     onCatalogChange(() => {
       if (state.selectedCourse === lastCourse) return;
       lastCourse = state.selectedCourse;
       cancelAutoSts();
       resetAutoStsCache();
+      clearChildStsResults();
       resetImportPreview();
+      renderStsEmpty();
+    });
+
+    window.addEventListener('sqb:question-mutated', () => {
+      cancelAutoSts();
+      resetAutoStsCache();
+      clearChildStsResults();
       renderStsEmpty();
     });
 
@@ -815,22 +859,28 @@
     });
 
     document.querySelectorAll('[data-m1tab]').forEach((b) => b.addEventListener('click', () => {
+      const t = b.dataset.m1tab;
+      if (t === 'manual' && !$('m1-manual').classList.contains('is-hidden')) return;
+      if (t === 'import' && !$('m1-import').classList.contains('is-hidden')) return;
       cancelAutoSts();
       closeSymbolPopover();
-      const t = b.dataset.m1tab;
       document.querySelectorAll('[data-m1tab]').forEach((x) => x.classList.toggle('is-active', x.dataset.m1tab === t));
       $('m1-manual').classList.toggle('is-hidden', t !== 'manual');
       $('m1-import').classList.toggle('is-hidden', t !== 'import');
+      if (t === 'import' && importBlocks.length) showFirstImportSts();
+      else renderStsEmpty();
     }));
 
     document.querySelectorAll('input[name="q-base-type"]').forEach((r) => r.addEventListener('change', (e) => {
+      if (manualState.baseType === e.target.value) return;
       manualState.baseType = e.target.value;
+      manualState.children.forEach((c) => { c.stsResult = null; });
       renderManualMode();
     }));
 
     $('q-structure-group').addEventListener('click', (e) => {
       const btn = e.target.closest('.chip[data-structure]');
-      if (!btn) return;
+      if (!btn || manualState.structure === btn.dataset.structure) return;
       manualState.structure = btn.dataset.structure;
       renderManualMode();
     });
@@ -838,19 +888,15 @@
     $('q-content').addEventListener('input', (e) => {
       $('q-counter').textContent = `${e.target.value.length} / ${MAX_LEN}`;
       if (getMode().isGroup) {
+        cancelAutoSts();
         autoStsSigMap.clear();
-        manualState.children.forEach((c) => {
-          if (c.stsResult) {
-            c.stsResult = null;
-            updateChildBadgeDom(c.uid, null);
-          }
-        });
+        clearChildStsResults();
+        renderStsEmpty();
         if (autoStsLastActiveChildUid != null) {
           scheduleAutoSts(autoStsLastActiveChildUid, AUTO_STS_DEBOUNCE_MS);
-        } else {
-          cancelAutoSts();
         }
       } else {
+        autoStsSigMap.delete('single');
         scheduleAutoSts(null, AUTO_STS_DEBOUNCE_MS);
       }
     });
@@ -866,6 +912,7 @@
     document.querySelectorAll('input[name="q-correct"]').forEach((r) => r.addEventListener('change', () => {
       const mode = getMode();
       if (!mode.isGroup && mode.loai_cau === 'MCQ') {
+        autoStsSigMap.delete('single');
         scheduleAutoSts(null, AUTO_STS_DEBOUNCE_MS);
       }
     }));
@@ -875,7 +922,10 @@
         const mode = getMode();
         if (mode.isGroup || mode.loai_cau !== 'MCQ') return;
         const checked = document.querySelector('input[name="q-correct"]:checked')?.value || 'A';
-        if (checked === k) scheduleAutoSts(null, AUTO_STS_DEBOUNCE_MS);
+        if (checked === k) {
+          autoStsSigMap.delete('single');
+          scheduleAutoSts(null, AUTO_STS_DEBOUNCE_MS);
+        }
       });
     });
 

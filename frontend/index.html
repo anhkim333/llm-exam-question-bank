@@ -24,8 +24,8 @@
       <div class="topbar-right">
         <label class="sr-only" for="course-select">Chọn học phần</label>
         <select id="course-select" class="ctrl ctrl-course"></select>
-        <span id="total-questions" class="pill">0 câu</span>
-        <span id="api-status" class="pill pill-off">Chưa kết nối</span>
+        <span id="total-questions" class="pill">Tổng kho: 0 câu</span>
+        <span id="api-status" class="pill pill-off">Chưa kết nối API</span>
       </div>
     </div>
   </header>
@@ -96,7 +96,7 @@
           <div id="q-meta-grid" class="grid-4">
             <label class="field">
               <span>Chương / Chủ đề <b>*</b></span>
-              <input id="q-chapter" class="ctrl" list="chapter-list" placeholder="Ví dụ: 1 hoặc tên chương" />
+              <input id="q-chapter" class="ctrl" list="chapter-list" autocomplete="off" placeholder="Ví dụ: 1 hoặc tên chương" />
             </label>
             <label id="q-bloom-wrap" class="field">
               <span>Mức độ Bloom <b>*</b></span>
@@ -143,7 +143,7 @@
           <div class="grid-3">
             <label class="field">
               <span>Chương mặc định</span>
-              <input id="imp-chapter" class="ctrl" list="chapter-list" placeholder="Dùng khi file thiếu" />
+              <input id="imp-chapter" class="ctrl" list="chapter-list" autocomplete="off" placeholder="Dùng khi file thiếu" />
             </label>
             <label class="field">
               <span>Bloom mặc định</span>
@@ -226,7 +226,7 @@
             <label for="s-query" class="field-label">Từ khóa hoặc mô tả câu hỏi cần tìm <b>*</b></label>
             <button class="sym-btn" type="button" data-sym-target="s-query" title="Chèn ký tự Toán – CNTT" aria-label="Chèn ký tự Toán – CNTT">&sum;</button>
           </div>
-          <input id="s-query" class="ctrl" type="search" maxlength="2000" placeholder="Ví dụ: duyệt đồ thị BFS, độ phức tạp QuickSort, cây AVL..." />
+          <input id="s-query" class="ctrl" type="search" maxlength="2000" autocomplete="off" placeholder="Ví dụ: duyệt đồ thị BFS, độ phức tạp QuickSort, cây AVL..." />
         </div>
 
         <div class="grid-2-equal">
@@ -396,7 +396,7 @@
               <span>Loại câu hỏi</span>
               <select id="bank-type" class="ctrl">
                 <option value="">Tất cả loại</option>
-                <option value="MCQ">Trắc nghiệm đơn</option>
+                <option value="MCQ">Trắc nghiệm (đơn &amp; nhiều ý)</option>
                 <option value="GROUP_MCQ">Trắc nghiệm chùm</option>
                 <option value="ESSAY">Tự luận đơn</option>
                 <option value="GROUP_ESSAY_NHIEU_Y">Tự luận nhiều ý (a, b, c)</option>
@@ -411,7 +411,7 @@
               <button class="sym-btn" type="button" data-sym-target="bank-keyword" title="Chèn ký tự Toán – CNTT" aria-label="Chèn ký tự Toán – CNTT">&sum;</button>
             </div>
             <div class="bank-kw-row">
-              <input id="bank-keyword" class="ctrl" type="search" maxlength="500" placeholder="Ví dụ: QuickSort, ⋈, ≤, ∧..." />
+              <input id="bank-keyword" class="ctrl" type="search" maxlength="500" autocomplete="off" placeholder="Ví dụ: QuickSort, ⋈, ≤, ∧..." />
               <button id="btn-bank-filter" class="btn btn-primary" type="submit">Lọc</button>
               <button id="btn-bank-reset" class="btn btn-quiet" type="button">Đặt lại</button>
             </div>

@@ -2,17 +2,16 @@
   'use strict';
 
   const {
-    $, esc, formatVnDateTime, state, api, downloadFile, toast, setBusy,
+    $, esc, CLOS, partLetter, parseNullableInt, formatVnDateTime, state, api, downloadFile, toast, setBusy,
     onCatalogChange, currentCourseObj,
   } = window.SQB;
-  const CLOS = ['CLO1', 'CLO2', 'CLO3', 'CLO4'];
 
   let currentDraft = null;   // KetQuaSinhDe từ /sinh-thu
   let activeVariant = 'goc'; // 'goc' hoặc mã đề '101', '102'...
   let showAnswers = false;
   let draftSaved = false;
   let previewBusy = false;
-  let lastCourse = '';
+  let lastCourse = null;
 
   function normalizeVariantCount(raw, fallback = 3) {
     const n = Number.parseInt(String(raw ?? '').trim(), 10);
@@ -20,20 +19,22 @@
     return Math.min(20, Math.max(1, n));
   }
 
-  function renderEmptyPreview() {
-    $('e-meta').textContent = 'Chưa sinh đề';
+  function renderEmptyPreview(note = '') {
+    $('e-meta').textContent = note ? 'Cần sinh lại đề' : 'Chưa sinh đề';
+    const noteHtml = note ? `<div class="alert alert-warn">${esc(note)}</div>` : '';
     $('e-preview').innerHTML = `
+      ${noteHtml}
       <div class="empty-box">
         <p>Thiết lập số câu, mức Bloom và ràng buộc bên trái, sau đó bấm <b>Sinh đề xem trước</b>.</p>
         <p class="muted">Hệ thống tự ưu tiên câu ít sử dụng, tránh hai câu trùng ý trong cùng đề và xuất file Word chuẩn biểu mẫu UNETI.</p>
       </div>`;
   }
 
-  function resetExamPreview() {
+  function resetExamPreview(note = '') {
     currentDraft = null;
     activeVariant = 'goc';
     draftSaved = false;
-    renderEmptyPreview();
+    renderEmptyPreview(note);
   }
 
   function updateBloomSum() {
@@ -130,13 +131,10 @@
     const n = roundScore(val);
     return n > 0 ? ` (${n} điểm)` : '';
   };
-  const partLetter = (idx) => (idx >= 0 && idx < 26 ? String.fromCharCode(97 + idx) : `y${idx + 1}`);
   const formatClusterLead = (startNo, count) =>
     count > 1 ? `Dùng ngữ liệu sau cho các câu ${startNo}–${startNo + count - 1}:` : `Dùng ngữ liệu sau cho câu ${startNo}:`;
   const formatQuestionCount = (displayedCount, leafCount) =>
     displayedCount > 0 && displayedCount !== leafCount ? `${displayedCount} câu (${leafCount} câu/ý)` : `${leafCount} câu`;
-  const parseNullableInt = (raw) =>
-    raw !== null && raw !== undefined && raw !== '' && Number.isFinite(Number(raw)) ? Number(raw) : null;
 
   function normalizeQuestion(q) {
     const da = q?.dap_an && typeof q.dap_an === 'object' ? q.dap_an : {};
@@ -170,7 +168,7 @@
     };
   }
 
-  function groupContiguousByParent(list) {
+  function groupByFirstParent(list) {
     const groups = [];
     const indexByParent = new Map();
     for (const q of list) {
@@ -213,7 +211,7 @@
     if (mcq.length) {
       let stt = 1;
       const blocks = [];
-      for (const grp of groupContiguousByParent(mcq)) {
+      for (const grp of groupByFirstParent(mcq)) {
         if (grp.ma_cau_cha === null) {
           blocks.push({ kind: 'SINGLE_MCQ', questionNumber: stt++, question: grp.items[0] });
         } else {
@@ -233,7 +231,7 @@
       let stt = mcq.length + 1;
       const startEssay = stt;
       const blocks = [];
-      for (const grp of groupContiguousByParent(essay)) {
+      for (const grp of groupByFirstParent(essay)) {
         if (grp.ma_cau_cha === null) {
           blocks.push({ kind: 'SINGLE_ESSAY', questionNumber: stt++, question: grp.items[0] });
         } else if (grp.items[0].kieu_hien_thi === 'chum') {
@@ -593,6 +591,12 @@
         renderChapterConstraints(false);
       } else {
         renderChapterConstraints(true);
+      }
+    });
+
+    window.addEventListener('sqb:question-mutated', () => {
+      if (currentDraft && !draftSaved) {
+        resetExamPreview('Kho câu hỏi vừa có thay đổi. Vui lòng bấm "Sinh đề xem trước" để tạo lại bản nháp mới.');
       }
     });
 
