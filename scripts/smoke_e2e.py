@@ -514,9 +514,79 @@ def _chay_kich_ban() -> None:
                 for ten in ds_ten:
                     assert ten.endswith(".docx"), ten
                     Document(io.BytesIO(zf.read(ten)))
+
+            # 7b. Kiểm chứng xuất Word khi GROUP_MCQ bị đảo thứ tự/xen kẽ: Bảng đáp án khớp 100% tờ Đề
+            cau_mcq_don = next(
+                c for c in detail_data["cac_cau"] if c["loai_cau"] == "MCQ" and c["ma_cau_cha"] is None
+            )
+            nhom_mcq_con = sorted(
+                (c for c in detail_data["cac_cau"] if c["loai_cau"] == "MCQ" and c["ma_cau_cha"] is not None),
+                key=lambda x: int(x["thu_tu_y"] or 0),
+            )
+            assert len(nhom_mcq_con) == 2, nhom_mcq_con
+            # Cố tình gửi ý 2 trước -> câu đơn -> ý 1 sau với đáp án & điểm phân biệt
+            ds_xuat_lech = [
+                {**nhom_mcq_con[1], "dap_an_dung": "B", "diem": 3.0},
+                {**cau_mcq_don, "dap_an_dung": "D", "diem": 5.0},
+                {**nhom_mcq_con[0], "dap_an_dung": "A", "diem": 2.0},
+            ]
+            res_xt_de = client.post(
+                "/api/de-thi/xuat-truoc",
+                json={"loai": "de", "ma_mon_hoc": MA_MON_TAM, "cac_cau": ds_xuat_lech},
+            )
+            res_xt_da = client.post(
+                "/api/de-thi/xuat-truoc",
+                json={"loai": "dap_an", "ma_mon_hoc": MA_MON_TAM, "cac_cau": ds_xuat_lech},
+            )
+            assert res_xt_de.status_code == 200 and res_xt_da.status_code == 200
+            _, txt_xt_de = _trich_toan_van_docx(res_xt_de.content)
+            doc_xt_da = Document(io.BytesIO(res_xt_da.content))
+            bang_xt = doc_xt_da.tables[1]
+            assert txt_xt_de.index(nhom_mcq_con[0]["noi_dung"]) < txt_xt_de.index(
+                nhom_mcq_con[1]["noi_dung"]
+            ) < txt_xt_de.index(cau_mcq_don["noi_dung"])
+            assert [c.text.strip() for c in bang_xt.rows[0].cells] == ["Câu", "1", "2", "3"]
+            assert [c.text.strip() for c in bang_xt.rows[1].cells] == ["Đáp án", "A", "B", "D"]
+            assert [c.text.strip() for c in bang_xt.rows[2].cells] == ["Điểm", "2", "3", "5"]
+
+            # 7c. Kiểm chứng loai_tru_n_de_gan_nhat=1 trên PostgreSQL 17 thật không sinh khối Cha–Con khuyết ý:
+            #     Lưu đề tạm chỉ chứa 1 ý con của GROUP_MCQ -> cả cụm GROUP_MCQ (2 ý) phải bị loại khỏi bể (còn đúng 7 câu/ý nguyên vẹn)
+            ma_de_mot_phan = f"{MA_MON_TAM}_PARTIAL"
+            res_save_partial = client.post(
+                "/api/de-thi",
+                json={
+                    "ma_de_thi": ma_de_mot_phan,
+                    "ma_mon_hoc": MA_MON_TAM,
+                    "tieu_de": "Đề thử loại trừ nguyên khối",
+                    "thoi_gian_lam_bai": 45,
+                    "chi_tiet": [
+                        {"ma_cau_hoi": nhom_mcq_con[0]["ma_cau_hoi"], "thu_tu": 1, "diem": 10.0}
+                    ],
+                },
+            )
+            assert res_save_partial.status_code == 201, res_save_partial.text
+            res_gen_excl = client.post(
+                "/api/de-thi/sinh-thu",
+                json={
+                    "ma_mon_hoc": MA_MON_TAM,
+                    "tieu_de": "Đề kiểm chứng loại trừ cả khối",
+                    "tong_so_cau": 7,
+                    "loai_tru_n_de_gan_nhat": 1,
+                    "seed": 2026,
+                },
+            )
+            assert res_gen_excl.status_code == 200, res_gen_excl.text
+            gen_excl_data = res_gen_excl.json()
+            assert gen_excl_data["kha_thi"] is True, gen_excl_data
+            assert gen_excl_data["so_ung_vien_hop_le"] == 7, gen_excl_data
+            ids_excl = {c["ma_cau_hoi"] for c in gen_excl_data["de_goc"]}
+            assert nhom_mcq_con[0]["ma_cau_hoi"] not in ids_excl
+            assert nhom_mcq_con[1]["ma_cau_hoi"] not in ids_excl
+            assert client.delete(f"/api/de-thi/{ma_de_mot_phan}").status_code == 200
+
             _in_buoc(
                 7,
-                f"Xuất de/dap_an/zip hợp lệ (khớp {len(stt_de)} số câu Đề–Đáp án, 2 ngữ liệu chùm, nhóm a/b, 4 file trong ZIP)",
+                f"Xuất de/dap_an/zip hợp lệ (khớp {len(stt_de)} số câu Đề–Đáp án, đồng bộ GROUP_MCQ đảo thứ tự & loại trừ nguyên khối Cha–Con)",
             )
 
             # --- Bước 8: Kiểm chứng CRUD Kho câu hỏi (so_de_dang_dung, PUT re-embed, DELETE xóa mềm) ---
@@ -549,10 +619,41 @@ def _chay_kich_ban() -> None:
             assert res_put_don.status_code == 200, res_put_don.text
             assert res_put_don.json()["da_tinh_lai_vector"] is True
 
-            # 8b. PUT khối nhóm (sửa Đề dẫn Cha -> cascade re-embed toàn bộ ý con)
+            # 8b. PUT khối nhóm: (1) hoán đổi trực tiếp nội dung 2 ý con trong cùng nhóm không nổ 23505 trên uq_cau_hoi_ma_bam;
+            #     (2) sửa Đề dẫn Cha -> cascade re-embed toàn bộ ý con
             dv_nhom = next(
                 dv for dv in ds_don_vi if dv["la_nhom"] and dv["loai_cau"] == "GROUP_ESSAY"
             )
+            y_a, y_b = dv_nhom["cac_y_con"][0], dv_nhom["cac_y_con"][1]
+            res_put_swap = client.put(
+                f"/api/cau-hoi/{dv_nhom['ma_cau_hoi']}",
+                json={
+                    "noi_dung": dv_nhom["noi_dung"],
+                    "ma_chuong": dv_nhom["ma_chuong"],
+                    "cac_y_con": [
+                        {
+                            "ma_cau_hoi": y_a["ma_cau_hoi"],
+                            "noi_dung": y_b["noi_dung"],
+                            "bloom": y_b["ma_muc_do"],
+                            "clo": y_b["clo"],
+                            "trong_so": y_b.get("trong_so"),
+                            "dap_an": y_b["dap_an_dung"],
+                        },
+                        {
+                            "ma_cau_hoi": y_b["ma_cau_hoi"],
+                            "noi_dung": y_a["noi_dung"],
+                            "bloom": y_a["ma_muc_do"],
+                            "clo": y_a["clo"],
+                            "trong_so": y_a.get("trong_so"),
+                            "dap_an": y_a["dap_an_dung"],
+                        },
+                    ],
+                },
+            )
+            assert res_put_swap.status_code == 200, f"PUT hoán đổi 2 ý con lỗi: {res_put_swap.text}"
+            swap_con = res_put_swap.json()["don_vi"]["cac_y_con"]
+            assert [c["noi_dung"] for c in swap_con] == [y_b["noi_dung"], y_a["noi_dung"]]
+
             res_put_nhom = client.put(
                 f"/api/cau-hoi/{dv_nhom['ma_cau_hoi']}",
                 json={
@@ -567,7 +668,7 @@ def _chay_kich_ban() -> None:
                             "trong_so": c.get("trong_so"),
                             "dap_an": c["dap_an_dung"],
                         }
-                        for c in dv_nhom["cac_y_con"]
+                        for c in swap_con
                     ],
                 },
             )

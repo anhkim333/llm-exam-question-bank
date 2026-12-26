@@ -41,13 +41,14 @@ _BANG_DAU_OA: dict[str, str] = {"à": "òa", "á": "óa", "ả": "ỏa", "ã": "
 _BANG_DAU_OE: dict[str, str] = {"è": "òe", "é": "óe", "ẻ": "ỏe", "ẽ": "õe", "ẹ": "ọe"}
 _BANG_DAU_UY: dict[str, str] = {"ỳ": "ùy", "ý": "úy", "ỷ": "ủy", "ỹ": "ũy", "ỵ": "ụy"}
 
-_MAU_KY_TU_VO_HINH = re.compile(r"[\u200b-\u200d\ufeff]")
+_MAU_KY_TU_VO_HINH = re.compile(r"[\x00\u200b-\u200d\ufeff]")
 _MAU_TIEN_TO_CHU = re.compile(
     r"^(?:câu\s*hỏi|cau\s*hoi|câu|cau|bài|bai|question|q)\s*\d+\s*(?::|\.(?!\d)|\)|[-–—])\s*",
     re.IGNORECASE,
 )
 _MAU_TIEN_TO_SO = re.compile(r"^\d+\s*[.)]\s+")
-_MAU_DONG_SO_HAI = re.compile(r"\n\s*2\s*[.)]\s+")
+_MAU_TIEN_TO_SO_MOT = re.compile(r"^1\s*[.)]\s+")
+_MAU_MUC_SO_HAI = re.compile(r"(?:\n\s*2\s*[.)]\s+|[.;?!:]\s*2\s*[.)]\s+|\s+2\s*\)\s+)")
 _MAU_XUONG_DONG_THUA = re.compile(r"\n{3,}")
 _MAU_DAU_MOI = re.compile(r"(?:o([àáảãạ])|o([èéẻẽẹ])|(?<!q)u([ỳýỷỹỵ]))(?![\w])")
 _MAU_CHUONG_SO = re.compile(r"^(?:chuong|ch\.?|chapter|bai|phan)\s*(\d+)\b", re.IGNORECASE)
@@ -143,7 +144,10 @@ def clean_question(noi_dung_tho: str, dap_an_dung_mcq: str = "") -> dict[str, st
     while True:
         truoc_do = van_ban
         van_ban = _MAU_TIEN_TO_CHU.sub("", van_ban)
-        if not ("\n" in van_ban and _MAU_DONG_SO_HAI.search(van_ban)):
+        giu_nhan_so_mot = bool(
+            _MAU_TIEN_TO_SO_MOT.match(van_ban) and _MAU_MUC_SO_HAI.search(van_ban)
+        )
+        if not giu_nhan_so_mot:
             van_ban = _MAU_TIEN_TO_SO.sub("", van_ban)
         if van_ban == truoc_do:
             break
@@ -224,10 +228,12 @@ def chuan_hoa_thu_tu_y(gia_tri: Any) -> int | None:
         return None
     s = bo_dau_thuong(chuoi).rstrip(").").strip()
     s = re.sub(r"^(?:y|cau|part|sub)\s*", "", s).strip()
-    if s.isdigit():
+    if s.isascii() and s.isdigit():
         so = int(s)
-        if so < 1:
-            raise ValueError(f"Thứ tự ý phải lớn hơn hoặc bằng 1 (nhận {gia_tri!r}).")
+        if so < 1 or so > 32767:
+            raise ValueError(
+                f"Thứ tự ý phải nằm trong khoảng 1..32767 (nhận {gia_tri!r})."
+            )
         return so
     if len(s) == 1 and "a" <= s <= "z":
         return ord(s) - ord("a") + 1
@@ -243,8 +249,10 @@ def chuan_hoa_trong_so(gia_tri: Any) -> float | None:
         so = float(chuoi.replace(",", "."))
     except ValueError as err:
         raise ValueError(f"Trọng số điểm không hợp lệ: {gia_tri!r}.") from err
-    if not math.isfinite(so) or so <= 0:
-        raise ValueError(f"Trọng số điểm phải lớn hơn 0 (nhận {gia_tri!r}).")
+    if not math.isfinite(so) or so <= 0 or so > 1000.0:
+        raise ValueError(
+            f"Trọng số điểm phải nằm trong khoảng (0, 1000] (nhận {gia_tri!r})."
+        )
     return so
 
 
@@ -253,7 +261,7 @@ def chuan_hoa_chuong(gia_tri: Any) -> str:
     chuoi = o_thanh_chuoi(gia_tri)
     if not chuoi:
         return ""
-    if chuoi.isdigit():
+    if chuoi.isascii() and chuoi.isdigit():
         return str(int(chuoi))
     if khop := _MAU_CHUONG_SO.match(bo_dau_thuong(chuoi)):
         return str(int(khop.group(1)))

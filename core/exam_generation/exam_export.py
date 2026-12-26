@@ -340,9 +340,10 @@ def _nhan_y_con(chi_so: int) -> str:
 
 
 def _la_tu_luan_chum(ds_cau: Sequence[Any]) -> bool:
-    if not ds_cau:
-        return False
-    return str(_lay_truong_cau(ds_cau[0], "kieu_hien_thi", "")).strip().lower() == "chum"
+    return any(
+        str(_lay_truong_cau(cau, "kieu_hien_thi", "")).strip().lower() == "chum"
+        for cau in ds_cau
+    )
 
 
 def _dat_style_khung_ngu_lieu(bang: Any) -> None:
@@ -390,6 +391,8 @@ def _dat_style_khung_ngu_lieu(bang: Any) -> None:
 def _ghi_ngu_lieu_chum(
     doc: Any, noi_dung_cha: str, bat_dau: int, so_cau: int
 ) -> None:
+    if not _sach_xml(noi_dung_cha).strip():
+        return
     ket_thuc = bat_dau + so_cau - 1
     nhan_dan = (
         f"Dùng ngữ liệu sau cho các câu {bat_dau}–{ket_thuc}:"
@@ -760,7 +763,8 @@ def xuat_dap_an_docx(
     mcq, essay = _tach_nhom_cau(cac_cau)
 
     if mcq:
-        _ve_bang_dap_an_mcq(doc, mcq)
+        mcq_theo_khoi = [cau for _, _, ds_cau in _gom_khoi_xuat(mcq) for cau in ds_cau]
+        _ve_bang_dap_an_mcq(doc, mcq_theo_khoi)
 
     if essay:
         tieu_muc = "II. HƯỚNG DẪN CHẤM TỰ LUẬN" if mcq else "I. HƯỚNG DẪN CHẤM TỰ LUẬN"

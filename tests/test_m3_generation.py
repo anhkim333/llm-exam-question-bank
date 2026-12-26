@@ -2080,6 +2080,176 @@ def test_xuat_dap_an_mcq_diem_khong_deu_hien_hang_diem() -> None:
                 assert all(not r.bold for r in cell.paragraphs[0].runs)
 
 
+def test_db_get_exam_candidates_loai_tru_ca_khoi_va_nhom_nguyen_ven(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from collections.abc import Iterator
+    from contextlib import contextmanager
+
+    from core import db
+
+    calls: list[tuple[str, Any]] = []
+
+    class _Cur:
+        def execute(self, sql: str, params: Any = None) -> None:
+            calls.append((sql, params))
+
+        def fetchall(self) -> list[Any]:
+            return []
+
+    @contextmanager
+    def _ctx() -> Iterator[_Cur]:
+        yield _Cur()
+
+    monkeypatch.setattr(db, "_db_cursor", _ctx)
+
+    db.get_exam_candidates("DSA", exclude_last_n_exams=2)
+    sql, params = calls[0]
+    assert "(ch.ma_cau_cha IS NULL OR cha.trang_thai = TRUE)" in sql
+    assert "ch_dung.ma_cau_cha = ch.ma_cau_cha" in sql
+    assert "con_all.ma_cau_cha = uv.ma_cau_cha" in sql
+    assert "con_all.trang_thai = TRUE" in sql
+    assert params == ["DSA", "DSA", 2]
+
+
+def test_xuat_dap_an_dong_bo_group_mcq_xen_ke_la_chum_va_bo_hop_rong() -> None:
+    # GROUP_MCQ (cha=700) gửi vào không liền kề và ngược thu_tu_y (ý 2 đứng đầu, câu đơn ở giữa, ý 1 ở cuối)
+    cac_cau_lech_mcq = [
+        {
+            "thu_tu": 1,
+            "ma_cau_hoi": 702,
+            "loai_cau": "MCQ",
+            "noi_dung": "Câu con 2 của chùm 700",
+            "lua_chon": {"A": "A2", "B": "B2", "C": "C2", "D": "D2"},
+            "dap_an_dung": "C",
+            "diem": 2.0,
+            "ma_cau_cha": 700,
+            "thu_tu_y": 2,
+            "noi_dung_cha": "Ngữ liệu chùm MCQ 700.",
+            "loai_nhom": "GROUP_MCQ",
+        },
+        {
+            "thu_tu": 2,
+            "ma_cau_hoi": 800,
+            "loai_cau": "MCQ",
+            "noi_dung": "Câu MCQ đơn xen giữa",
+            "lua_chon": {"A": "A0", "B": "B0", "C": "C0", "D": "D0"},
+            "dap_an_dung": "D",
+            "diem": 3.0,
+        },
+        {
+            "thu_tu": 3,
+            "ma_cau_hoi": 701,
+            "loai_cau": "MCQ",
+            "noi_dung": "Câu con 1 của chùm 700",
+            "lua_chon": {"A": "A1", "B": "B1", "C": "C1", "D": "D1"},
+            "dap_an_dung": "A",
+            "diem": 1.0,
+            "ma_cau_cha": 700,
+            "thu_tu_y": 1,
+            "noi_dung_cha": "Ngữ liệu chùm MCQ 700.",
+            "loai_nhom": "GROUP_MCQ",
+        },
+        # GROUP_ESSAY có noi_dung_cha rỗng và kieu_hien_thi='chum' chỉ nằm ở ý thứ 2 -> không vẽ hộp rỗng
+        {
+            "thu_tu": 4,
+            "ma_cau_hoi": 901,
+            "loai_cau": "ESSAY",
+            "noi_dung": "Câu tự luận chùm ý 1",
+            "dap_an_dung": "HD chùm 1",
+            "diem": 2.0,
+            "ma_cau_cha": 900,
+            "thu_tu_y": 1,
+            "noi_dung_cha": "   ",
+            "kieu_hien_thi": "",
+        },
+        {
+            "thu_tu": 5,
+            "ma_cau_hoi": 902,
+            "loai_cau": "ESSAY",
+            "noi_dung": "Câu tự luận chùm ý 2",
+            "dap_an_dung": "HD chùm 2",
+            "diem": 2.0,
+            "ma_cau_cha": 900,
+            "thu_tu_y": 2,
+            "noi_dung_cha": "   ",
+            "kieu_hien_thi": "chum",
+        },
+    ]
+
+    doc_de = Document(io.BytesIO(exam_export.xuat_de_thi_docx(cac_cau_lech_mcq, ma_mon_hoc="DSA")))
+    text_de = _trich_van_ban_doc_va_bang(doc_de)
+    # Tờ đề gom nhóm 700 về đầu và sắp ý 1 (Câu 1) -> ý 2 (Câu 2) -> câu đơn 800 (Câu 3)
+    assert "Câu 1 (1 điểm): Câu con 1 của chùm 700" in text_de
+    assert "Câu 2 (2 điểm): Câu con 2 của chùm 700" in text_de
+    assert "Câu 3 (3 điểm): Câu MCQ đơn xen giữa" in text_de
+    # Nhóm 900 nhận diện là tự luận chùm (Câu 4, Câu 5) nhưng bỏ qua hộp ngữ liệu rỗng -> chỉ có 1 hộp 1x1 của nhóm 700
+    assert "Câu 4 (2 điểm): Câu tự luận chùm ý 1" in text_de
+    assert "Câu 5 (2 điểm): Câu tự luận chùm ý 2" in text_de
+    khung_1x1 = [t for t in doc_de.tables if len(t.rows) == 1 and len(t.columns) == 1]
+    assert len(khung_1x1) == 1
+
+    doc_da = Document(io.BytesIO(exam_export.xuat_dap_an_docx(cac_cau_lech_mcq, ma_mon_hoc="DSA")))
+    bang_mcq = doc_da.tables[1]
+    # Bảng đáp án MCQ phải khớp chính xác thứ tự Câu 1 -> A (1đ), Câu 2 -> C (2đ), Câu 3 -> D (3đ)
+    assert [c.text.strip() for c in bang_mcq.rows[0].cells] == ["Câu", "1", "2", "3"]
+    assert [c.text.strip() for c in bang_mcq.rows[1].cells] == ["Đáp án", "A", "C", "D"]
+    assert [c.text.strip() for c in bang_mcq.rows[2].cells] == ["Điểm", "1", "2", "3"]
+
+
+def test_xuat_de_truoc_schema_zip_khong_can_cac_cau_va_chan_cac_ma_de_sai() -> None:
+    from pydantic import ValidationError
+
+    # Tái sử dụng hằng số mặc định từ exam_export
+    req_zip = XuatDeTruocRequest.model_validate(
+        {
+            "loai": "zip",
+            "ma_mon_hoc": "DSA",
+            "cac_ma_de": [
+                {
+                    "ma_de": "101",
+                    "cac_cau": [
+                        {
+                            "thu_tu": 1,
+                            "loai_cau": "ESSAY",
+                            "noi_dung": "Stack là gì?",
+                            "dap_an_dung": "LIFO",
+                            "diem": 10.0,
+                        }
+                    ],
+                }
+            ],
+        }
+    )
+    assert req_zip.cac_cau == []
+    assert req_zip.ten_truong == exam_export.TEN_TRUONG_MAC_DINH
+    assert req_zip.ten_khoa == exam_export.TEN_KHOA_MAC_DINH
+
+    res = routes_m3.xuat_de_xem_truoc(req_zip)
+    with zipfile.ZipFile(io.BytesIO(res.body)) as zf:
+        assert len(zf.namelist()) == 2
+
+    # Chặn cấu trúc cac_ma_de sai kiểu (trước đây gây TypeError -> 500) hoặc rỗng hoặc > 20 mã
+    with pytest.raises(ValidationError):
+        XuatDeTruocRequest.model_validate(
+            {"loai": "zip", "cac_ma_de": [{"ma_de": "101", "cac_cau": 123}]}
+        )
+    with pytest.raises(ValidationError):
+        XuatDeTruocRequest.model_validate(
+            {"loai": "zip", "cac_ma_de": [{"ma_de": "101", "cac_cau": []}]}
+        )
+    with pytest.raises(ValidationError):
+        XuatDeTruocRequest.model_validate(
+            {
+                "loai": "zip",
+                "cac_ma_de": [
+                    {"ma_de": str(100 + i), "cac_cau": [{"noi_dung": "Q"}]}
+                    for i in range(21)
+                ],
+            }
+        )
+
+
 
 
 

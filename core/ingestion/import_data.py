@@ -189,34 +189,8 @@ def _chen_ban_ghi(
         raise
 
 
-def _lay_hoac_tao_cha(
-    ban_ghi_cha: dict[str, Any],
-    ma_chuong: int,
-    ma_mon: str,
-) -> int:
-    da_co = find_by_hash(ban_ghi_cha["ma_bam"], ma_mon)
-    if da_co is not None:
-        return int(da_co["ma_cau_hoi"])
-    try:
-        return insert_question(
-            ma_chuong,
-            ban_ghi_cha["ma_muc_do"],
-            ban_ghi_cha["noi_dung"],
-            ban_ghi_cha["ma_bam"],
-            None,
-            None,
-            ban_ghi_cha["dap_an"],
-        )
-    except psycopg2.IntegrityError as err:
-        if err.pgcode == "23505":
-            trung = find_by_hash(ban_ghi_cha["ma_bam"], ma_mon)
-            if trung is not None:
-                return int(trung["ma_cau_hoi"])
-        raise
-
-
 def _luu_nhom_mot_cau(du_lieu: dict[str, Any], ma_mon_hoc: str, loai_nhom: str) -> dict[str, Any]:
-    """Lưu nhóm Cha–Con từ API nhập tay trong 1 transaction DB duy nhất."""
+    """Lưu nhóm Cha–Con nguyên tử từ API nhập tay trong 1 transaction DB duy nhất."""
     ma_mon = str(ma_mon_hoc or "").strip().upper()
     if not ma_mon or not subject_exists(ma_mon):
         raise ValueError(
@@ -264,19 +238,15 @@ def _luu_nhom_mot_cau(du_lieu: dict[str, Any], ma_mon_hoc: str, loai_nhom: str) 
         bloom_mac_dinh=bloom_cha or con_chuan[0][1]["ma_muc_do"],
     )
 
-    con_moi = [
-        (tt_y, bg_c)
-        for tt_y, bg_c in con_chuan
-        if find_by_hash(bg_c["ma_bam"], ma_mon) is None
-    ]
-    if not con_moi:
-        trung = find_by_hash(con_chuan[0][1]["ma_bam"], ma_mon)
-        return {
-            "trang_thai": "TRUNG_HASH",
-            "ma_cau_hoi": trung["ma_cau_hoi"] if trung else None,
-        }
+    for _tt_y, bg_c in con_chuan:
+        trung = find_by_hash(bg_c["ma_bam"], ma_mon)
+        if trung is not None:
+            return {
+                "trang_thai": "TRUNG_HASH",
+                "ma_cau_hoi": trung["ma_cau_hoi"],
+            }
 
-    vectors = embed_many([bg_c["van_ban_embed"] for _, bg_c in con_moi])
+    vectors = embed_many([bg_c["van_ban_embed"] for _, bg_c in con_chuan])
     ds_con_db = [
         {
             "chuong": bg_c["chuong"],
@@ -288,9 +258,16 @@ def _luu_nhom_mot_cau(du_lieu: dict[str, Any], ma_mon_hoc: str, loai_nhom: str) 
             "dap_an": bg_c["dap_an"],
             "thu_tu_y": tt_y,
         }
-        for (tt_y, bg_c), vec in zip(con_moi, vectors)
+        for (tt_y, bg_c), vec in zip(con_chuan, vectors)
     ]
-    kq = insert_question_group(ma_mon, bg_cha, ds_con_db)
+    try:
+        kq = insert_question_group(ma_mon, bg_cha, ds_con_db)
+    except psycopg2.IntegrityError as err:
+        if err.pgcode == "23505":
+            raise ValueError(
+                "Nhóm câu hỏi bị trùng mã băm với câu hỏi đã tồn tại trong cùng chương."
+            ) from err
+        raise
     return {
         "trang_thai": "DA_LUU",
         "ma_cau_hoi": kq["ma_cau_cha"],
@@ -363,7 +340,7 @@ def luu_nhieu_cau(
         da_thay.add(bg["ma_bam"])
         hop_le_don.append((nhan, bg))
 
-    nhom_hop_le: list[tuple[str, dict[str, Any], list[tuple[str, int, dict[str, Any]]]]] = []
+    nhom_hop_le: list[tuple[str, str, dict[str, Any], list[tuple[str, int, dict[str, Any]]]]] = []
     for khoa_nhom, ds_dong in nhom_tho.items():
         ma_goc = o_thanh_chuoi(ds_dong[0][1].get("ma_nhom")) or khoa_nhom
         cac_cha: list[tuple[str, dict[str, Any]]] = []
@@ -421,8 +398,13 @@ def luu_nhieu_cau(
             thong_ke["loi"].append(f"{nhan_cha}: nội dung đề dẫn Cha không được để trống.")
             continue
 
+        chuong_nhom_md = _lay_hoac_mac_dinh(dong_cha.get("chuong"), chuong_mac_dinh)
+        bloom_nhom_md = _lay_hoac_mac_dinh(dong_cha.get("bloom"), bloom_mac_dinh)
+        clo_nhom_md = str(_lay_hoac_mac_dinh(dong_cha.get("clo"), clo_mac_dinh) or "")
+
         con_chuan: list[tuple[str, int, dict[str, Any]]] = []
         thu_tu_seen: set[int] = set()
+        hash_trong_nhom: set[str] = set()
         for nhan_c, tt_y, dong_c in sorted(cac_con, key=lambda x: x[1]):
             if tt_y in thu_tu_seen:
                 thong_ke["loi"].append(f"{nhan_c}: trùng thứ tự ý ({tt_y}) trong nhóm '{ma_goc}'.")
@@ -432,15 +414,22 @@ def luu_nhieu_cau(
             try:
                 bg_c = chuan_hoa_du_lieu_cau_hoi(
                     dong_c,
-                    chuong_mac_dinh=chuong_mac_dinh,
-                    bloom_mac_dinh=bloom_mac_dinh,
-                    clo_mac_dinh=clo_mac_dinh,
+                    chuong_mac_dinh=chuong_nhom_md,
+                    bloom_mac_dinh=bloom_nhom_md,
+                    clo_mac_dinh=clo_nhom_md,
                     noi_dung_cha=noi_dung_cha_tho,
                 )
             except ValueError as err:
                 thong_ke["loi"].append(f"{nhan_c}: {err}")
                 loi_nhom = True
                 continue
+            if bg_c["ma_bam"] in hash_trong_nhom:
+                thong_ke["loi"].append(
+                    f"Nhóm '{ma_goc}' ({nhan_c}): ý con bị trùng nội dung với ý con khác trong cùng nhóm."
+                )
+                loi_nhom = True
+                continue
+            hash_trong_nhom.add(bg_c["ma_bam"])
             con_chuan.append((nhan_c, tt_y, bg_c))
 
         if loi_nhom or not con_chuan:
@@ -465,26 +454,32 @@ def luu_nhieu_cau(
             bg_cha = _chuan_hoa_dong_cha(
                 dong_cha,
                 loai_nhom=loai_nhom,
-                chuong_mac_dinh=chuong_mac_dinh or con_chuan[0][2]["chuong"],
-                bloom_mac_dinh=bloom_mac_dinh or con_chuan[0][2]["ma_muc_do"],
+                chuong_mac_dinh=chuong_nhom_md or con_chuan[0][2]["chuong"],
+                bloom_mac_dinh=bloom_nhom_md or con_chuan[0][2]["ma_muc_do"],
             )
         except ValueError as err:
             thong_ke["loi"].append(f"{nhan_cha}: {err}")
             continue
 
-        con_can_luu: list[tuple[str, int, dict[str, Any]]] = []
-        for nhan_c, tt_y, bg_c in con_chuan:
-            if bg_c["ma_bam"] in da_thay or find_by_hash(bg_c["ma_bam"], ma_mon) is not None:
-                thong_ke["trung_hash"] += 1
-                continue
-            da_thay.add(bg_c["ma_bam"])
-            con_can_luu.append((nhan_c, tt_y, bg_c))
+        co_trung = [
+            (bg_c["ma_bam"] in da_thay or find_by_hash(bg_c["ma_bam"], ma_mon) is not None)
+            for _, _, bg_c in con_chuan
+        ]
+        if all(co_trung):
+            thong_ke["trung_hash"] += len(con_chuan)
+            continue
+        if any(co_trung):
+            thong_ke["loi"].append(
+                f"Nhóm '{ma_goc}': có ý con bị trùng mã băm với câu hỏi đã tồn tại — từ chối lưu nhóm khuyết ý."
+            )
+            continue
 
-        if con_can_luu:
-            nhom_hop_le.append((nhan_cha, bg_cha, con_can_luu))
+        for _, _, bg_c in con_chuan:
+            da_thay.add(bg_c["ma_bam"])
+        nhom_hop_le.append((ma_goc, nhan_cha, bg_cha, con_chuan))
 
     van_ban_can_embed = [bg["van_ban_embed"] for _, bg in hop_le_don] + [
-        bg_c["van_ban_embed"] for _, _, ds_c in nhom_hop_le for _, _, bg_c in ds_c
+        bg_c["van_ban_embed"] for _, _, _, ds_c in nhom_hop_le for _, _, bg_c in ds_c
     ]
     if not van_ban_can_embed:
         return thong_ke
@@ -514,37 +509,29 @@ def luu_nhieu_cau(
         except (ValueError, psycopg2.Error) as err:
             thong_ke["loi"].append(f"{nhan}: {err}")
 
-    for nhan_cha, bg_cha, ds_con in nhom_hop_le:
+    for ma_goc, _nhan_cha, bg_cha, ds_con in nhom_hop_le:
         vecs_con = vectors[vi_tri_vec : vi_tri_vec + len(ds_con)]
         vi_tri_vec += len(ds_con)
+        ds_con_db = [
+            {
+                "chuong": bg_c["chuong"],
+                "ma_muc_do": bg_c["ma_muc_do"],
+                "noi_dung": bg_c["noi_dung"],
+                "ma_bam": bg_c["ma_bam"],
+                "vector": vec,
+                "ten_model": MODEL_NAME,
+                "dap_an": bg_c["dap_an"],
+                "thu_tu_y": tt_y,
+            }
+            for (_nhan_c, tt_y, bg_c), vec in zip(ds_con, vecs_con)
+        ]
         try:
-            ma_ch_cha = _lay_chuong(bg_cha["chuong"])
-            ma_cha_id = _lay_hoac_tao_cha(bg_cha, ma_ch_cha, ma_mon)
+            insert_question_group(ma_mon, bg_cha, ds_con_db)
+            thong_ke["da_luu"] += len(ds_con_db)
         except (psycopg2.OperationalError, psycopg2.InterfaceError):
             raise
         except (ValueError, psycopg2.Error) as err:
-            thong_ke["loi"].append(f"{nhan_cha}: {err}")
-            continue
-
-        for (nhan_c, tt_y, bg_c), vec in zip(ds_con, vecs_con):
-            try:
-                ma_ch_con = _lay_chuong(bg_c["chuong"])
-                kq = _chen_ban_ghi(
-                    bg_c,
-                    ma_ch_con,
-                    vec,
-                    ma_mon,
-                    ma_cau_cha=ma_cha_id,
-                    thu_tu_y=tt_y,
-                )
-                if kq["trang_thai"] == "DA_LUU":
-                    thong_ke["da_luu"] += 1
-                else:
-                    thong_ke["trung_hash"] += 1
-            except (psycopg2.OperationalError, psycopg2.InterfaceError):
-                raise
-            except (ValueError, psycopg2.Error) as err:
-                thong_ke["loi"].append(f"{nhan_c}: {err}")
+            thong_ke["loi"].append(f"Nhóm '{ma_goc}': {err}")
 
     return thong_ke
 

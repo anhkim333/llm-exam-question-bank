@@ -727,5 +727,182 @@ def test_sts_ghi_log_false_khong_ghi_lich_su_trung() -> None:
     assert logs == []
 
 
+def test_sts_hash_exclude_id_parent_va_chan_fk_23503_khi_ghi_log(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from collections.abc import Iterator
+    from contextlib import contextmanager
+
+    from core import db
+
+    # 1. db.find_by_hash chỉ gắn thêm điều kiện khi exclude_id / exclude_parent_id khác None
+    calls: list[tuple[str, Any]] = []
+
+    class _Cur:
+        def execute(self, sql: str, params: Any = None) -> None:
+            calls.append((sql, params))
+
+        def fetchone(self) -> Any:
+            return None
+
+    @contextmanager
+    def _ctx() -> Iterator[_Cur]:
+        yield _Cur()
+
+    monkeypatch.setattr(db, "_db_cursor", _ctx)
+    db.find_by_hash("a" * 64, "DSA")
+    assert "ma_cau_hoi <>" not in calls[-1][0] and "ma_cau_cha <>" not in calls[-1][0]
+
+    db.find_by_hash("a" * 64, "DSA", exclude_id=50, exclude_parent_id=20)
+    assert "ch.ma_cau_hoi <> %s" in calls[-1][0]
+    assert "(ch.ma_cau_cha IS NULL OR ch.ma_cau_cha <> %s)" in calls[-1][0]
+    assert calls[-1][1] == ["a" * 64, "DSA", 50, 20]
+
+    # 2. Tầng Hash của sts.kiem_tra_trung truyền exclude_id/exclude_parent_id để không bị LIMIT 1 che mất câu trùng khác (#80)
+    nhan_tham_so_hash: list[tuple[Any, ...]] = []
+    ghi_logs: list[dict[str, Any]] = []
+
+    def _tim_hash(*args: Any) -> dict[str, Any] | None:
+        nhan_tham_so_hash.append(args)
+        exclude_id = args[2] if len(args) > 2 else None
+        if exclude_id == 50:
+            return {"ma_cau_hoi": 80, "noi_dung": "Stack là gì?", "ma_mon_hoc": "DSA"}
+        return {"ma_cau_hoi": 50, "noi_dung": "Stack là gì?", "ma_mon_hoc": "DSA"}
+
+    pt_khong_ton_tai = sts.PhuThuoc(
+        tim_theo_hash=_tim_hash,
+        ma_hoa=lambda _: [1.0],
+        tim_top_k=lambda *_a, **_k: [],
+        ghi_log_trung=lambda **kw: (ghi_logs.append(kw), 777)[1],
+        cau_hoi_ton_tai=lambda qid: qid == 80,  # ID 50 giả lập không tồn tại -> hạ về None
+    )
+    kq = sts.kiem_tra_trung(
+        "Stack là gì?",
+        "DSA",
+        ghi_log=True,
+        ma_cau_hoi_bo_qua=50,
+        ma_cau_cha_bo_qua=20,
+        phu_thuoc=pt_khong_ton_tai,
+    )
+    assert kq.trung_hash is True and kq.ket_luan == sts.TRUNG
+    assert kq.ung_vien[0].ma_cau_hoi == 80
+    assert nhan_tham_so_hash[0][2:] == (50, 20)
+    # ma_cau_hoi_bo_qua=50 không tồn tại trong cau_hoi -> lưu None để không nổ FK 23503
+    assert ghi_logs[0]["ma_cau_hoi_goc"] is None
+
+    # Ngược lại nếu ma_cau_hoi_bo_qua tồn tại thật -> giữ nguyên ID gốc trong log
+    ghi_logs.clear()
+    pt_ton_tai = sts.PhuThuoc(
+        tim_theo_hash=_tim_hash,
+        ma_hoa=lambda _: [1.0],
+        tim_top_k=lambda *_a, **_k: [],
+        ghi_log_trung=lambda **kw: (ghi_logs.append(kw), 778)[1],
+        cau_hoi_ton_tai=lambda qid: qid in (50, 80),
+    )
+    sts.kiem_tra_trung(
+        "Stack là gì?",
+        "DSA",
+        ghi_log=True,
+        ma_cau_hoi_bo_qua=50,
+        phu_thuoc=pt_ton_tai,
+    )
+    assert ghi_logs[0]["ma_cau_hoi_goc"] == 50
+
+
+def test_sts_cau_con_mo_rong_top_k_va_sap_xep_lai_sau_khi_cham_rieng_con() -> None:
+    top_k_yeu_cau: list[int] = []
+    cha_chung = "Cho đồ thị có hướng G = (V, E) biểu diễn bằng danh sách kề."
+
+    def _ma_hoa(van_ban: str) -> list[float]:
+        if "|" in van_ban:
+            return [1.0, 0.0]
+        if "Dijkstra" in van_ban:
+            return [1.0, 0.0]
+        return [0.0, 1.0]
+
+    def _tim_top_k(_vec: Any, _mon: str, *, top_k: int = 5, **_kw: Any) -> list[dict[str, Any]]:
+        top_k_yeu_cau.append(top_k)
+        # 3 ý cùng Cha đứng đầu với điểm ghép ảo 0.93, nhưng khác hoàn toàn nội dung ý con;
+        # câu trùng thật (hạng 4, điểm 0.89) đứng phía sau top_k=3.
+        return [
+            {
+                "ma_cau_hoi": 10 + i,
+                "noi_dung": f"Viết hàm đếm bậc vào của đỉnh {i}.",
+                "diem_tuong_dong": 0.93 - i * 0.01,
+                "ma_cau_cha": 10,
+                "thu_tu_y": i,
+                "noi_dung_cha": cha_chung,
+            }
+            for i in (1, 2, 3)
+        ] + [
+            {
+                "ma_cau_hoi": 99,
+                "noi_dung": "Trình bày thuật toán Dijkstra tìm đường đi ngắn nhất trên đồ thị G.",
+                "diem_tuong_dong": 0.89,
+                "ma_cau_cha": None,
+                "noi_dung_cha": "",
+            }
+        ]
+
+    pt = sts.PhuThuoc(
+        tim_theo_hash=lambda *_: None,
+        ma_hoa=_ma_hoa,
+        tim_top_k=_tim_top_k,
+        ghi_log_trung=lambda **_: 1,
+    )
+    kq = sts.kiem_tra_trung(
+        "Trình bày thuật toán Dijkstra tìm đường đi ngắn nhất.",
+        "DSA",
+        top_k=3,
+        noi_dung_cha=cha_chung,
+        phu_thuoc=pt,
+    )
+    assert top_k_yeu_cau == [10]  # max(3 * 3, 10)
+    assert kq.ket_luan == sts.TRUNG
+    assert len(kq.ung_vien) == 3
+    # Phải được sort lại giảm dần theo diem_cosine: câu #99 (0.89) nhảy lên đầu bảng
+    assert kq.ung_vien[0].ma_cau_hoi == 99
+    assert kq.ung_vien[0].diem_cosine == 0.89
+    assert [u.diem_cosine for u in kq.ung_vien] == sorted(
+        (u.diem_cosine for u in kq.ung_vien), reverse=True
+    )
+
+
+def test_clean_nul_type_k_mot_dong_ascii_isdigit_va_canh_bao_nhan_chu() -> None:
+    from core.clean import chuan_hoa_thu_tu_y
+
+    # 1. Lọc ký tự NUL \x00 ngay đầu clean_question
+    sach_nul = clean_question("Câu 1:\x00 Stack\x00 là gì?")
+    assert "\x00" not in sach_nul["clean_text"]
+    assert sach_nul["clean_text"] == "Stack là gì?"
+
+    # 2. Giữ lại nhãn "1." ở câu Type K viết 1 dòng khi có "2." phía sau
+    type_k_1_dong = clean_question(
+        "Câu 5: 1. Stack hoạt động theo LIFO. 2. Queue hoạt động theo FIFO. Phát biểu nào đúng?"
+    )
+    assert type_k_1_dong["clean_text"].startswith(
+        "1. Stack hoạt động theo LIFO. 2. Queue hoạt động theo FIFO."
+    )
+
+    # 3. Ký tự mũ Unicode '²' không lọt isdigit() gây nổ int('²')
+    assert chuan_hoa_chuong("²") == "²"
+    with pytest.raises(ValueError, match="Thứ tự ý không hợp lệ"):
+        chuan_hoa_thu_tu_y("²")
+
+    # 4. canh_bao_dap_an_mcq bắt lệch tập nhãn chữ cái Type K (a), (b) vs (a), (b), (c)
+    for moi, kho in (
+        ("(a) và (b)", "(a) và (b), (c)"),
+        ("Chỉ (a), (b)", "Cả (a), (b) và (c)"),
+        ("Chỉ a và b đúng", "Chỉ a, b và c đúng"),
+        ("Mệnh đề A, B", "Mệnh đề A, B, C"),
+    ):
+        assert any(
+            "Khác đáp án đúng MCQ" in r
+            for r in sts_rules.canh_bao_dap_an_mcq(moi, kho)
+        ), f"Phải cảnh báo cho cặp nhãn chữ Type K ({moi!r}, {kho!r})"
+
+    assert sts_rules.canh_bao_dap_an_mcq("(a) và (b)", "a và b") == []
+
+
 
 

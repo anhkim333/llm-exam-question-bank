@@ -301,6 +301,7 @@ def test_routes_m1_xem_truoc_day_value_error_va_trung_noi_bo(
             noi_dung_da_lam_sach=noi_dung,
         )
 
+    monkeypatch.setattr(routes_m1.db, "subject_exists", lambda _: True)
     monkeypatch.setattr(routes_m1.sts, "kiem_tra_trung", _fake_sts)
 
     upload = UploadFile(filename="mau.docx", file=buf)
@@ -714,11 +715,56 @@ def test_luu_nhieu_cau_nhom_cha_con_embed_ngu_canh_va_hash_khong_dung(
         )
         return next_id
 
+    def _fake_insert_group(
+        ma_mon_hoc: str,
+        ban_ghi_cha: dict[str, Any],
+        ds_con: list[dict[str, Any]],
+    ) -> dict[str, Any]:
+        nonlocal next_id
+        next_id += 1
+        ma_cha = next_id
+        ma_ch_cha = int(ban_ghi_cha["chuong"])
+        inserted_calls.append(
+            {
+                "id": ma_cha,
+                "ma_chuong": ma_ch_cha,
+                "ma_muc_do": ban_ghi_cha["ma_muc_do"],
+                "noi_dung": ban_ghi_cha["noi_dung"],
+                "ma_bam": ban_ghi_cha["ma_bam"],
+                "vector": None,
+                "ten_model": None,
+                "dap_an": ban_ghi_cha["dap_an"],
+                "ma_cau_cha": None,
+                "thu_tu_y": None,
+            }
+        )
+        cac_ma_con: list[int] = []
+        for idx_c, con in enumerate(ds_con, start=1):
+            next_id += 1
+            ma_con = next_id
+            cac_ma_con.append(ma_con)
+            inserted_calls.append(
+                {
+                    "id": ma_con,
+                    "ma_chuong": int(con["chuong"]),
+                    "ma_muc_do": con["ma_muc_do"],
+                    "noi_dung": con["noi_dung"],
+                    "ma_bam": con["ma_bam"],
+                    "vector": con["vector"],
+                    "ten_model": con.get("ten_model"),
+                    "dap_an": con["dap_an"],
+                    "ma_cau_cha": ma_cha,
+                    "thu_tu_y": con.get("thu_tu_y", idx_c),
+                }
+            )
+        return {"ma_cau_cha": ma_cha, "cac_ma_con": cac_ma_con}
+
     monkeypatch.setattr(import_data, "subject_exists", lambda _: True)
     monkeypatch.setattr(import_data, "find_by_hash", lambda *a, **k: None)
     monkeypatch.setattr(import_data, "find_or_create_chapter", lambda _m, ch: int(ch))
     monkeypatch.setattr(import_data, "embed_many", _fake_embed_many)
     monkeypatch.setattr(import_data, "insert_question", _fake_insert)
+    monkeypatch.setattr(import_data, "insert_question_group", _fake_insert_group)
 
     danh_sach = [
         # Câu đơn: giữ nguyên hash cũ
@@ -791,6 +837,7 @@ def test_routes_m1_xem_truoc_excel_nhom_cha_con_truyen_ngu_canh_sts(
             noi_dung_da_lam_sach=noi_dung,
         )
 
+    monkeypatch.setattr(routes_m1.db, "subject_exists", lambda _: True)
     monkeypatch.setattr(routes_m1.sts, "kiem_tra_trung", _fake_sts)
     upload = UploadFile(filename="nhom.xlsx", file=io.BytesIO(raw))
     res = routes_m1.xem_truoc_file_import(upload, ma_mon_hoc="DSA", kiem_tra_sts=True)
@@ -1041,8 +1088,12 @@ def test_import_excel_kieu_hien_thi_chum_va_luu_ca_hai_truong_hop_co_va_khong_co
     cha2 = next(x for x in ds if x.get("ma_nhom") == "CHUM2" and x["loai_cau"] == "GROUP_ESSAY")
     assert cha2["kieu_hien_thi"] == "chum"
 
-    # 2. luu_nhieu_cau: (a) gửi đủ Cha + Con, và (b) chỉ gửi Con có metadata noi_dung_cha (không tạo trùng Cha)
+    # 2. luu_nhieu_cau nguyên tử qua insert_question_group:
+    #    (a) gửi đủ Cha + Con -> lưu trọn khối;
+    #    (b) chỉ gửi đủ các Con kèm metadata noi_dung_cha ở chương khác -> dựng Cha ảo độc lập, KHÔNG nối vào Cha cũ;
+    #    (c) trùng Đề dẫn Cha ở cùng chương -> từ chối trọn khối, không nối thêm ý con vào Cha cũ.
     kho_theo_hash: dict[str, dict[str, Any]] = {}
+    kho_cha_theo_chuong_hash: dict[tuple[int, str], int] = {}
     cha_tao_moi: list[dict[str, Any]] = []
     con_tao_moi: list[dict[str, Any]] = []
     next_id = 300
@@ -1050,34 +1101,48 @@ def test_import_excel_kieu_hien_thi_chum_va_luu_ca_hai_truong_hop_co_va_khong_co
     def _fake_find_hash(ma_bam: str, *_a: Any) -> dict[str, Any] | None:
         return kho_theo_hash.get(ma_bam)
 
-    def _fake_insert(
-        ma_chuong: int,
-        ma_muc_do: int,
-        noi_dung: str,
-        ma_bam: str,
-        vector: np.ndarray | None,
-        ten_model: str | None,
-        dap_an: dict[str, Any] | None = None,
-        *,
-        ma_cau_cha: int | None = None,
-        thu_tu_y: int | None = None,
-    ) -> int:
+    def _fake_insert_group(
+        _ma_mon: str,
+        ban_ghi_cha: dict[str, Any],
+        ds_con: list[dict[str, Any]],
+    ) -> dict[str, Any]:
         nonlocal next_id
+        ma_ch_cha = int(ban_ghi_cha["chuong"])
+        khoa_cha = (ma_ch_cha, ban_ghi_cha["ma_bam"])
+        if khoa_cha in kho_cha_theo_chuong_hash:
+            raise ValueError(
+                f"Đề dẫn Cha bị trùng mã băm với một nhóm câu hỏi đang hoạt động trong cùng chương (#{kho_cha_theo_chuong_hash[khoa_cha]})."
+            )
         next_id += 1
-        rec = {
-            "ma_cau_hoi": next_id,
-            "noi_dung": noi_dung,
-            "ma_bam": ma_bam,
-            "dap_an": dap_an or {},
-            "ma_cau_cha": ma_cau_cha,
-            "thu_tu_y": thu_tu_y,
+        ma_cha = next_id
+        rec_cha = {
+            "ma_cau_hoi": ma_cha,
+            "ma_chuong": ma_ch_cha,
+            "noi_dung": ban_ghi_cha["noi_dung"],
+            "ma_bam": ban_ghi_cha["ma_bam"],
+            "dap_an": ban_ghi_cha["dap_an"],
+            "ma_cau_cha": None,
+            "thu_tu_y": None,
         }
-        kho_theo_hash[ma_bam] = rec
-        if ma_cau_cha is None and (dap_an or {}).get("loai_cau") in ("GROUP_ESSAY", "GROUP_MCQ"):
-            cha_tao_moi.append(rec)
-        else:
-            con_tao_moi.append(rec)
-        return next_id
+        kho_cha_theo_chuong_hash[khoa_cha] = ma_cha
+        cha_tao_moi.append(rec_cha)
+
+        cac_ma_con: list[int] = []
+        for con in ds_con:
+            next_id += 1
+            rec_con = {
+                "ma_cau_hoi": next_id,
+                "ma_chuong": int(con["chuong"]),
+                "noi_dung": con["noi_dung"],
+                "ma_bam": con["ma_bam"],
+                "dap_an": con["dap_an"],
+                "ma_cau_cha": ma_cha,
+                "thu_tu_y": con.get("thu_tu_y"),
+            }
+            kho_theo_hash[con["ma_bam"]] = rec_con
+            con_tao_moi.append(rec_con)
+            cac_ma_con.append(next_id)
+        return {"ma_cau_cha": ma_cha, "cac_ma_con": cac_ma_con}
 
     monkeypatch.setattr(import_data, "subject_exists", lambda _: True)
     monkeypatch.setattr(import_data, "find_by_hash", _fake_find_hash)
@@ -1087,20 +1152,34 @@ def test_import_excel_kieu_hien_thi_chum_va_luu_ca_hai_truong_hop_co_va_khong_co
         "embed_many",
         lambda texts: np.ones((len(texts), db.VECTOR_DIM), dtype=np.float32),
     )
-    monkeypatch.setattr(import_data, "insert_question", _fake_insert)
+    monkeypatch.setattr(import_data, "insert_question_group", _fake_insert_group)
 
-    # (a) Gửi đầy đủ dòng Cha + ý con 1 của CHUM1
-    kq_a = import_data.luu_nhieu_cau([cha1, con1[0]], "DSA")
-    assert kq_a["loi"] == [] and kq_a["da_luu"] == 1
-    assert len(cha_tao_moi) == 1
+    # (a) Gửi trọn gói dòng Cha + 2 ý con của CHUM1 ở chương 2
+    kq_a = import_data.luu_nhieu_cau([cha1, *con1], "DSA")
+    assert kq_a["loi"] == [] and kq_a["da_luu"] == 2
+    assert len(cha_tao_moi) == 1 and len(con_tao_moi) == 2
     assert cha_tao_moi[0]["dap_an"] == {"loai_cau": "GROUP_ESSAY", "kieu_hien_thi": "chum"}
 
-    # (b) UI chỉ gửi ý con 2 (không kèm dòng Cha) -> tái sử dụng đúng dòng Cha cũ, không tạo trùng Cha
-    kq_b = import_data.luu_nhieu_cau([con1[1]], "DSA")
-    assert kq_b["loi"] == [] and kq_b["da_luu"] == 1
-    assert len(cha_tao_moi) == 1
-    assert len(con_tao_moi) == 2
-    assert con_tao_moi[1]["ma_cau_cha"] == cha_tao_moi[0]["ma_cau_hoi"]
+    # (b) Cùng Đề dẫn Cha trong cùng chương 2 nhưng ý con mới -> từ chối, KHÔNG nối thêm vào Cha cũ
+    con_moi_cung_chuong = {
+        **con1[0],
+        "noi_dung": "Thiết kế chính sách tường lửa cho mạng LAN trên.",
+    }
+    kq_cung_ch = import_data.luu_nhieu_cau([cha1, con_moi_cung_chuong], "DSA")
+    assert kq_cung_ch["da_luu"] == 0 and len(kq_cung_ch["loi"]) == 1
+    assert len(cha_tao_moi) == 1 and len(con_tao_moi) == 2
+
+    # (c) Chỉ gửi ý con kèm metadata noi_dung_cha ở chương khác (chương 4) -> tạo nhóm Cha mới độc lập
+    con_khac_chuong = {
+        **con1[0],
+        "chuong": "4",
+        "noi_dung": "Phân tích thông lượng định tuyến liên VLAN.",
+    }
+    kq_khac_ch = import_data.luu_nhieu_cau([con_khac_chuong], "DSA")
+    assert kq_khac_ch["loi"] == [] and kq_khac_ch["da_luu"] == 1
+    assert len(cha_tao_moi) == 2 and len(con_tao_moi) == 3
+    assert cha_tao_moi[1]["ma_cau_hoi"] != cha_tao_moi[0]["ma_cau_hoi"]
+    assert con_tao_moi[2]["ma_cau_cha"] == cha_tao_moi[1]["ma_cau_hoi"]
 
 
 def test_db_list_questions_phan_trang_don_vi_goc_va_nap_du_y_con(
@@ -1864,6 +1943,345 @@ def test_api_kiem_tra_trung_truyen_ghi_log_false_khong_ghi_lich_su(
     assert res_default.json()["ma_lich_su"] == 555
     assert captured_flags == [False, True]
     assert len(log_calls) == 1
+
+
+def test_nhom_cha_con_nguyen_tu_tu_choi_khuyet_y_ke_thua_cha_va_db_group(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from core.ingestion import import_data
+
+    # 1. db.insert_question_group: từ chối nếu Đề dẫn Cha trùng ma_bam trong cùng chương;
+    #    tạo mới độc lập nếu khác chương.
+    vec = np.ones(db.VECTOR_DIM, dtype=np.float32)
+    cur_trung_cha = _FakeCursor(fetchone_values=[(1,), (2,), (555,)])
+    _patch_cursor(monkeypatch, cur_trung_cha)
+    with pytest.raises(ValueError, match="#555"):
+        db.insert_question_group(
+            "DSA",
+            {
+                "chuong": "2",
+                "ma_muc_do": 2,
+                "noi_dung": "Đề dẫn trùng cùng chương",
+                "ma_bam": "a" * 64,
+                "dap_an": {"loai_cau": "GROUP_ESSAY"},
+            },
+            [
+                {
+                    "chuong": "2",
+                    "ma_muc_do": 2,
+                    "noi_dung": "Ý con mới",
+                    "ma_bam": "b" * 64,
+                    "vector": vec,
+                    "ten_model": "m",
+                    "dap_an": {"loai_cau": "ESSAY"},
+                    "thu_tu_y": 1,
+                }
+            ],
+        )
+    # Câu kiểm tra Cha phải lọc theo ch.ma_chuong = %s (không lọc toàn môn)
+    sql_check_cha, params_check_cha = cur_trung_cha.calls[2]
+    assert "ch.ma_chuong = %s" in sql_check_cha
+    assert params_check_cha == (2, "a" * 64)
+
+    # 2. _luu_nhom_mot_cau: chỉ 1 trong 2 ý con bị trùng hash -> từ chối trọn khối, không embed/lưu lẻ
+    da_embed = False
+    da_goi_group = False
+    monkeypatch.setattr(import_data, "subject_exists", lambda _: True)
+    monkeypatch.setattr(
+        import_data,
+        "embed_many",
+        lambda _t: (
+            globals().update(),  # no-op
+            np.ones((1, db.VECTOR_DIM), dtype=np.float32),
+        )[1],
+    )
+
+    def _spy_embed(_texts: list[str]) -> np.ndarray:
+        nonlocal da_embed
+        da_embed = True
+        return np.ones((len(_texts), db.VECTOR_DIM), dtype=np.float32)
+
+    def _spy_group(*_a: Any, **_k: Any) -> dict[str, Any]:
+        nonlocal da_goi_group
+        da_goi_group = True
+        return {"ma_cau_cha": 1, "cac_ma_con": [2]}
+
+    so_lan_tim = 0
+
+    def _tim_hash_con_2_trung(*_a: Any) -> dict[str, Any] | None:
+        nonlocal so_lan_tim
+        so_lan_tim += 1
+        return {"ma_cau_hoi": 88} if so_lan_tim == 2 else None
+
+    monkeypatch.setattr(import_data, "embed_many", _spy_embed)
+    monkeypatch.setattr(import_data, "insert_question_group", _spy_group)
+    monkeypatch.setattr(import_data, "find_by_hash", _tim_hash_con_2_trung)
+
+    kq_manual = import_data.luu_mot_cau(
+        {
+            "noi_dung": "Cho cây nhị phân tìm kiếm.",
+            "chuong": 3,
+            "bloom": 2,
+            "clo": "CLO2",
+            "loai_cau": "GROUP_ESSAY",
+            "cac_y_con": [
+                {"noi_dung": "Ý 1 hoàn toàn mới.", "dap_an": "HD1"},
+                {"noi_dung": "Ý 2 đã tồn tại trong kho.", "dap_an": "HD2"},
+            ],
+        },
+        "DSA",
+    )
+    assert kq_manual == {"trang_thai": "TRUNG_HASH", "ma_cau_hoi": 88}
+    assert da_embed is False and da_goi_group is False
+
+    # 3. luu_nhieu_cau: (a) ý con để trống Chuong/Bloom/CLO kế thừa từ dòng Cha;
+    #    (b) nhóm có 1 ý trùng hash và 1 ý mới -> từ chối trọn khối vào loi, không lưu khuyết ý.
+    luu_groups: list[tuple[dict[str, Any], list[dict[str, Any]]]] = []
+    hash_da_co: set[str] = set()
+
+    def _mock_group(
+        _mon: str, cha_bg: dict[str, Any], ds_con_bg: list[dict[str, Any]]
+    ) -> dict[str, Any]:
+        luu_groups.append((cha_bg, ds_con_bg))
+        for c in ds_con_bg:
+            hash_da_co.add(c["ma_bam"])
+        return {"ma_cau_cha": 500, "cac_ma_con": [501, 502]}
+
+    monkeypatch.setattr(
+        import_data,
+        "find_by_hash",
+        lambda h, *_a: {"ma_cau_hoi": 501} if h in hash_da_co else None,
+    )
+    monkeypatch.setattr(import_data, "insert_question_group", _mock_group)
+
+    ds_ke_thua = [
+        {
+            "ma_nhom": "KT1",
+            "loai_cau": "GROUP_ESSAY",
+            "noi_dung": "Ngữ liệu kế thừa từ Cha.",
+            "chuong": "3",
+            "bloom": "2",
+            "clo": "clo 2",
+        },
+        {
+            "ma_nhom": "KT1",
+            "thu_tu_y": 1,
+            "loai_cau": "ESSAY",
+            "noi_dung": "Ý con 1 không ghi chương/bloom/clo.",
+            "dap_an": "HD1",
+        },
+        {
+            "ma_nhom": "KT1",
+            "thu_tu_y": 2,
+            "loai_cau": "ESSAY",
+            "noi_dung": "Ý con 2 cũng kế thừa từ Cha.",
+            "dap_an": "HD2",
+        },
+    ]
+    kq_kt = import_data.luu_nhieu_cau(ds_ke_thua, "DSA")
+    assert kq_kt["loi"] == [] and kq_kt["da_luu"] == 2
+    assert len(luu_groups) == 1
+    assert [c["chuong"] for c in luu_groups[0][1]] == ["3", "3"]
+    assert [c["ma_muc_do"] for c in luu_groups[0][1]] == [2, 2]
+    assert [c["dap_an"]["clo"] for c in luu_groups[0][1]] == ["CLO2", "CLO2"]
+
+    # Gửi lại nhóm có ý 1 trùng với nhóm vừa lưu và ý 2 đổi mới -> từ chối trọn khối
+    ds_trung_mot_phan = [
+        ds_ke_thua[0],
+        ds_ke_thua[1],
+        {
+            "ma_nhom": "KT1",
+            "thu_tu_y": 2,
+            "loai_cau": "ESSAY",
+            "noi_dung": "Ý con 2 đã bị sửa khác đi.",
+            "dap_an": "HD2 mới",
+        },
+    ]
+    kq_partial = import_data.luu_nhieu_cau(ds_trung_mot_phan, "DSA")
+    assert kq_partial["da_luu"] == 0
+    assert len(kq_partial["loi"]) == 1
+    assert "KT1" in kq_partial["loi"][0]
+    assert len(luu_groups) == 1
+
+
+def test_db_update_question_unit_swap_hash_rowcount_va_so_de_dang_dung(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    vec = np.ones(db.VECTOR_DIM, dtype=np.float32)
+
+    # 1. Cập nhật nhóm >= 2 ý con phải có bước gán tạm '__swap_' || ma_cau_hoi trước khi ghi hash thật
+    cur_ok = _FakeCursor(
+        fetchone_values=[
+            (
+                100,
+                None,
+                "DSA",
+                2,
+                2,
+                "Chương 2",
+                2,
+                "Thông hiểu",
+                "",
+                "GROUP_ESSAY",
+                "",
+                "Đề dẫn nhóm",
+                {"loai_cau": "GROUP_ESSAY"},
+                "2026-01-01T00:00:00+00:00",
+                False,
+                1,
+            )
+        ],
+        fetchall_values=[
+            [
+                (101, 100, 1, "DSA", 2, 2, "Chương 2", 2, "Thông hiểu", "CLO1", "ESSAY", "Ý 2 cũ", {"loai_cau": "ESSAY"}, True),
+                (102, 100, 2, "DSA", 2, 2, "Chương 2", 2, "Thông hiểu", "CLO1", "ESSAY", "Ý 1 cũ", {"loai_cau": "ESSAY"}, True),
+            ]
+        ],
+        rowcount=1,
+    )
+    _patch_cursor(monkeypatch, cur_ok)
+
+    kq = db.update_question_unit(
+        100,
+        {
+            "ma_chuong": 2,
+            "ma_muc_do": 2,
+            "noi_dung": "Đề dẫn nhóm",
+            "dap_an": {"loai_cau": "GROUP_ESSAY"},
+            "ma_bam": "a" * 64,
+            "vector": None,
+            "ten_model": None,
+        },
+        [
+            {
+                "ma_cau_hoi": 101,
+                "ma_chuong": 2,
+                "ma_muc_do": 2,
+                "noi_dung": "Ý 2 cũ",
+                "dap_an": {"loai_cau": "ESSAY"},
+                "ma_bam": "b" * 64,
+                "vector": vec,
+                "ten_model": "m",
+            },
+            {
+                "ma_cau_hoi": 102,
+                "ma_chuong": 2,
+                "ma_muc_do": 2,
+                "noi_dung": "Ý 1 cũ",
+                "dap_an": {"loai_cau": "ESSAY"},
+                "ma_bam": "c" * 64,
+                "vector": vec,
+                "ten_model": "m",
+            },
+        ],
+    )
+    assert kq["ma_cau_hoi"] == 100
+    assert "'__swap_' || ma_cau_hoi" in cur_ok.calls[1][0]
+    assert cur_ok.calls[1][1] == (100, [101, 102])
+    # Subquery so_de_dang_dung không còn lọc thừa con_ct.trang_thai = TRUE
+    assert "con_ct.trang_thai" not in cur_ok.calls[4][0]
+
+    # 2. rowcount == 0 khi UPDATE -> ném ValueError để rollback transaction
+    cur_zero = _FakeCursor(rowcount=0)
+    _patch_cursor(monkeypatch, cur_zero)
+    with pytest.raises(ValueError, match="Không thể cập nhật"):
+        db.update_question_unit(
+            999,
+            {
+                "ma_chuong": 1,
+                "ma_muc_do": 1,
+                "noi_dung": "Câu đã bị xóa",
+                "dap_an": {"loai_cau": "ESSAY"},
+                "ma_bam": "d" * 64,
+                "vector": None,
+                "ten_model": None,
+            },
+        )
+
+
+def test_api_siet_bien_bloom_so_nguyen_nul_va_xem_truoc_batch_embed(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import io
+
+    from fastapi import UploadFile
+    from fastapi.testclient import TestClient
+    from pydantic import ValidationError
+
+    from api import main as main_mod
+    from api import routes_m1
+    from api.schemas import (
+        CapNhatCauHoiRequest,
+        ChiTietCauDePayload,
+        YConPayload,
+    )
+
+    # 1. Cận trên SMALLINT / INT32 / BIGINT / trong_so
+    with pytest.raises(ValidationError):
+        YConPayload(noi_dung="Ý 1", thu_tu_y=32768)
+    with pytest.raises(ValidationError):
+        YConPayload(noi_dung="Ý 1", trong_so=1000.1)
+    with pytest.raises(ValidationError):
+        CapNhatCauHoiRequest(noi_dung="Câu 1", ma_chuong=2_147_483_648, bloom=1)
+    with pytest.raises(ValidationError):
+        ChiTietCauDePayload(ma_cau_hoi=9_223_372_036_854_775_808, thu_tu=1, diem=1.0)
+
+    # 2. Biên bloom 1..4 đồng bộ ở GET /api/cau-hoi & db.list_questions; chặn ký tự NUL -> 400
+    with pytest.raises(ValueError, match="1..4"):
+        db.list_questions("DSA", bloom=5)
+
+    client = TestClient(main_mod.app, raise_server_exceptions=False)
+    assert client.get("/api/cau-hoi?ma_mon_hoc=DSA&bloom=5").status_code == 422
+    assert client.get("/api/danh-muc?ma_mon_hoc=DSA%00").status_code == 400
+    assert client.get("/api/cau-hoi?ma_mon_hoc=DSA&tu_khoa=abc%00").status_code == 400
+    assert client.get("/api/de-thi?ma_mon_hoc=DSA%00").status_code == 400
+    assert client.get("/api/de-thi/DE%00").status_code == 400
+    assert client.delete("/api/de-thi/DE%00").status_code == 400
+
+    # 3. xem_truoc_file_import: chặn môn không tồn tại ngay từ đầu & gom embed_many 1 lần cho nhiều câu
+    raw = _tao_excel_bytes(
+        [
+            ["NoiDung", "DapAn", "Chuong", "Bloom"],
+            ["Trình bày thuật toán QuickSort.", "Chia để trị", 1, 2],
+            ["Trình bày thuật toán MergeSort.", "Trộn hai nửa", 1, 2],
+            ["Trình bày thuật toán HeapSort.", "Vun đống", 1, 2],
+        ]
+    )
+    monkeypatch.setattr(routes_m1.db, "subject_exists", lambda _: False)
+    with pytest.raises(routes_m1.HTTPException) as exc_mon:
+        routes_m1.xem_truoc_file_import(
+            UploadFile(filename="3cau.xlsx", file=io.BytesIO(raw)),
+            ma_mon_hoc="MON_AO",
+            kiem_tra_sts=True,
+        )
+    assert exc_mon.value.status_code == 400
+
+    batch_calls: list[list[str]] = []
+    monkeypatch.setattr(routes_m1.db, "subject_exists", lambda _: True)
+    monkeypatch.setattr(routes_m1.db, "find_by_hash", lambda *_a, **_k: None)
+    monkeypatch.setattr(routes_m1.db, "search_top_k", lambda *_a, **_k: [])
+    monkeypatch.setattr(
+        routes_m1.embed,
+        "embed_many",
+        lambda texts: (
+            batch_calls.append(list(texts)),
+            np.ones((len(texts), db.VECTOR_DIM), dtype=np.float32),
+        )[1],
+    )
+    monkeypatch.setattr(
+        routes_m1.embed,
+        "embed_one",
+        lambda _t: (_ for _ in ()).throw(AssertionError("Không được gọi lẻ embed_one")),
+    )
+
+    res = routes_m1.xem_truoc_file_import(
+        UploadFile(filename="3cau.xlsx", file=io.BytesIO(raw)),
+        ma_mon_hoc="DSA",
+        kiem_tra_sts=True,
+    )
+    assert res["tong_doc_duoc"] == 3
+    assert len(batch_calls) == 1
+    assert len(batch_calls[0]) == 3
 
 
 
