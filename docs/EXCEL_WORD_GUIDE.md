@@ -20,7 +20,7 @@ Học phần phải tồn tại trong CSDL trước khi import (tạo qua `POST 
 | --- | --- |
 | Định dạng hỗ trợ | `.xlsx`, `.docx` (không nhận `.xlsm`, `.doc` cũ) |
 | Dung lượng tối đa | 15 MB / file |
-| Số câu tối đa mỗi lần | 1.000 câu |
+| Số bản ghi tối đa mỗi lần | 1.000 bản ghi câu hỏi (tính cả dòng đề dẫn Cha và các ý Con nếu có nhóm) |
 
 ## 2. Quy chuẩn file Excel (`.xlsx`)
 
@@ -75,7 +75,7 @@ Nếu bỏ trống cột `LoaiCau`: có ít nhất một phương án A–D sẽ
 File Excel cũ không có cột `MaNhom` / `ThuTuY` vẫn đọc bình thường 100%. Khi cần nhập **Tự luận nhiều ý** (`GROUP_ESSAY`), **Tự luận chùm** (`TULUAN_CHUM` / `KieuHienThi = chum`) hoặc **Chùm trắc nghiệm dùng chung ngữ liệu** (`GROUP_MCQ`):
 
 - Dòng **đề dẫn Cha**: điền cùng `MaNhom`, để trống `ThuTuY` (và tùy chọn đặt `LoaiCau` là `GROUP_ESSAY`, `GROUP_MCQ` hoặc `TULUAN_CHUM`; nếu bỏ trống `Chuong`/`Bloom` sẽ tự lấy theo ý con đầu tiên). Với `GROUP_ESSAY`, đặt cột `KieuHienThi = chum` (hoặc `LoaiCau = TULUAN_CHUM`) để lưu cờ `'kieu_hien_thi': 'chum'` và xuất Word theo dạng **Tự luận chùm** (*Dùng ngữ liệu sau cho các câu X–Y* + đánh số câu độc lập) thay vì gộp ý `a), b), c)`.
-- Các dòng **ý Con**: điền cùng `MaNhom`, điền `ThuTuY` (`1, 2, 3` hoặc `a, b, c`), mỗi ý con tự có `Chuong`, `Bloom`, `CLO`, `DapAn` (và tùy chọn `TrongSo`) riêng. Không trộn `MCQ` và `ESSAY` trong cùng một nhóm.
+- Các dòng **ý Con**: điền cùng `MaNhom`, điền `ThuTuY` (`1..32.767` hoặc `a..z`), mỗi ý con có thể khai báo `Chuong`, `Bloom`, `CLO`, `DapAn` (và tùy chọn `TrongSo`) riêng; nếu để trống `Chuong`, `Bloom` hoặc `CLO`, ý con sẽ **tự kế thừa từ dòng đề dẫn Cha** trước khi bù bằng giá trị mặc định trên giao diện. Không trộn `MCQ` và `ESSAY` trong cùng một nhóm.
 
 | MaNhom | ThuTuY | LoaiCau | KieuHienThi | NoiDung | A | B | C | D | DapAn | Chuong | Bloom | CLO | TrongSo |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -148,20 +148,20 @@ Một trong 5 dòng đầu của bảng là dòng tiêu đề dùng tên cột g
 | Trường | Dữ liệu đầu vào chấp nhận | Giá trị chuẩn hóa |
 | --- | --- | --- |
 | Chương | `3`, `03`, `3.0`, `Chương 3: Stack`, `Ch. 3` | Chương thứ tự `3` |
-| Chương | `Ngăn xếp` (không có số) | Tìm hoặc tạo chương theo tên đó |
+| Chương | `Ngăn xếp` (không có số, tối đa `200` ký tự) | Tìm hoặc tạo chương theo tên đó |
 | Bloom | `1`, `Nhận biết`, `Dễ`, `Remember` | `1` |
 | Bloom | `2 - Thông hiểu`, `Trung bình` | `2` |
 | Bloom | `Vận dụng`, `Khá`, `Apply` | `3` |
 | Bloom | `Vận dụng cao`, `Khó`, `Phân tích` | `4` |
 | CLO | `clo 2`, `CĐR 2`, `LO2` | `CLO2` |
-| Loại câu | `TracNghiem`, `TN`, `MCQ` | `MCQ` |
-| Loại câu | `TuLuan`, `TL`, `Essay` | `ESSAY` |
-| Loại câu nhóm | `GroupEssay`, `TuLuanNhieuY`, `NhomTL`, `BaiTapNhieuY` | `GROUP_ESSAY` |
-| Loại câu nhóm | `TuLuanChum`, `ChumTL`, `GroupEssayChum` | `GROUP_ESSAY` + `kieu_hien_thi = 'chum'` |
-| Loại câu nhóm | `GroupMCQ`, `ChumMCQ`, `ChumTracNghiem`, `Cloze`, `Reading` | `GROUP_MCQ` |
+| Loại câu | `MCQ`, `TracNghiem`, `TN`, `MultipleChoice`, `SingleChoice`, `Choice`, `Quiz` | `MCQ` |
+| Loại câu | `Essay`, `TuLuan`, `TL`, `ShortAnswer`, `Open`, `Code`, `BaiTap` | `ESSAY` |
+| Loại câu nhóm | `GroupEssay`, `TuLuanNhieuY`, `NhomTuLuan`, `NhomTL`, `BaiTapNhieuY` | `GROUP_ESSAY` |
+| Loại câu nhóm | `TuLuanChum`, `ChumTuLuan`, `ChumTL`, `GroupEssayChum` | `GROUP_ESSAY` + `kieu_hien_thi = 'chum'` |
+| Loại câu nhóm | `GroupMCQ`, `ChumMCQ`, `ChumTracNghiem`, `NhomMCQ`, `NhomTN`, `Cloze`, `Reading` | `GROUP_MCQ` |
 | Kiểu hiển thị | `nhieu_y`, `abc`, `mac_dinh` / `chum`, `cluster` | `""` (mặc định) / `"chum"` |
-| Thứ tự ý con | `1`, `2`, `a`, `b)`, `ý 3`, `part 2` | Số nguyên dương `1, 2, 3...` |
-| Trọng số điểm | `1.5`, `1,5`, `2` (số dương `> 0`) | Số thực dương (`float`) |
+| Thứ tự ý con | `1..32.767`, `a..z` (`b)`), `ý 3`, `câu 2`, `part 2`, `sub 1` | Số nguyên trong khoảng `1..32.767` |
+| Trọng số điểm | `1.5`, `1,5`, `2` (số thực hữu hạn trong `(0, 1000]`) | Số thực dương (`float`, `<= 1000`) |
 | Đáp án MCQ | `B`, `(b)`, `Đáp án: B`, `2`, hoặc nội dung phương án B | `B` |
 
 ## 5. Chống trùng khi nạp nhiều đề thi liên tiếp
@@ -170,7 +170,7 @@ Ví dụ đã lưu Đề 1, nay tải lên Đề 2:
 
 1. **Bước xem trước:** từng câu của Đề 2 được đối chiếu STS 2 tầng với toàn bộ câu đã lưu của học phần và gắn nhãn `MOI`, `NGHI_TRUNG` hoặc `TRUNG` (hiển thị độ tương đồng `%` kèm tooltip Cosine).
 2. **Chọn câu lưu:** câu đơn có 1 checkbox riêng; câu nhóm (`GROUP_MCQ`, `GROUP_ESSAY`, `TULUAN_CHUM`) được gom thành **1 checkbox duy nhất trên dòng đề dẫn Cha** và chỉ tự động tích chọn khi **100% ý con trong khối đều là `MOI`** (`Mới cả khối`). Giảng viên bấm vào bất kỳ dòng nào trên bảng để xem đối chiếu chi tiết bên cột phải và tự quyết định giữ/bỏ cả khối.
-3. **Bước lưu:** tầng `import_data.py` lọc bỏ câu trùng mã băm SHA-256 (cả trùng với DB lẫn trùng nội bộ trong cùng file) và đảm bảo **tính nguyên tử theo khối Cha–Con** (nếu dòng Cha hoặc bất kỳ ý Con nào lỗi/trùng mã băm thì bỏ qua toàn khối, không lưu nửa nhóm mồ côi) trước khi mã hóa vector và ghi PostgreSQL.
+3. **Bước lưu:** tầng `import_data.py` lọc bỏ câu trùng mã băm SHA-256 (cả trùng với DB lẫn trùng nội bộ trong cùng file) và đảm bảo **tính nguyên tử theo khối Cha–Con**: nếu **100% ý con** trong nhóm đều trùng mã băm thì bỏ qua êm toàn khối (cộng vào `trung_hash`); nếu chỉ **một phần ý con** bị trùng mã băm hoặc có ý con lỗi thì từ chối lưu và báo lỗi tường minh để không tạo nhóm khuyết ý trong PostgreSQL.
 
 ## 6. Các lỗi thường gặp & cách sửa
 
@@ -185,8 +185,11 @@ Ví dụ đã lưu Đề 1, nay tải lên Đề 2:
 | `Học phần ... chưa tồn tại` | Chưa tạo học phần trong DB | Tạo học phần qua `POST /api/mon-hoc` trước |
 | `Không hỗ trợ file Excel chứa macro` | Tải file `.xlsm` | Mở bằng Excel rồi *Save As → `.xlsx`* |
 | `có ThuTuY (...) nhưng thiếu MaNhom` | Điền cột `ThuTuY` nhưng bỏ trống `MaNhom` | Bổ sung cùng `MaNhom` cho dòng Cha và các ý Con |
+| `loại câu GROUP_ESSAY/GROUP_MCQ bắt buộc phải có MaNhom` | Khai báo loại dòng Cha nhưng bỏ trống `MaNhom` | Điền cùng `MaNhom` cho dòng Cha và các ý Con |
 | `dòng đề dẫn Cha không được có ThuTuY` | Dòng `GROUP_ESSAY`/`GROUP_MCQ` bị điền nhầm `ThuTuY` | Để trống ô `ThuTuY` ở dòng đề dẫn Cha |
 | `Nhóm '...': thiếu dòng đề dẫn Cha` | Các ý Con cùng `MaNhom` không có dòng Cha đi kèm | Thêm đúng 1 dòng đề dẫn Cha cùng `MaNhom` (trống `ThuTuY`) |
+| `Nhóm '...': bị trùng thứ tự ý (...)` / `ý con bị trùng nội dung` | Hai ý con cùng nhóm bị trùng `ThuTuY` hoặc trùng nguyên văn | Sửa lại `ThuTuY` tăng dần duy nhất và nội dung phân biệt |
 | `không được trộn lẫn câu MCQ và ESSAY trong cùng một nhóm` | Một nhóm có cả ý con `MCQ` lẫn `ESSAY` | Tách thành 2 `MaNhom` riêng biệt |
+| `có ý con bị trùng mã băm với câu hỏi đã tồn tại — từ chối lưu nhóm khuyết ý` | Chỉ một phần ý con trong nhóm đã có trong CSDL | Bỏ chọn cả khối hoặc sửa lại các ý con bị trùng để nạp nguyên nhóm |
 
 *Lưu ý:* Các ô giá trị mặc định trên giao diện (Chương, Bloom, CLO mặc định) chỉ bù vào những ô **bị bỏ trống** trong file, không ghi đè giá trị đã điền sẵn.

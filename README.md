@@ -1,6 +1,6 @@
 # Smart Question Bank AI (`llm-exam-question-bank`)
 
-Hệ thống quản lý ngân hàng câu hỏi thi thông minh: phát hiện câu trùng lặp theo ngữ nghĩa, tìm kiếm câu hỏi liên quan và sinh đề thi tự động theo ma trận chuẩn biểu mẫu UNETI. Xây dựng bằng **FastAPI**, **PostgreSQL + pgvector** và mô hình **BKAI Vietnamese Bi-Encoder** (`bkai-foundation-models/vietnamese-bi-encoder`).
+Hệ thống quản lý ngân hàng câu hỏi thi thông minh: phát hiện câu trùng lặp theo ngữ nghĩa, tìm kiếm câu hỏi liên quan và sinh đề thi tự động theo ma trận chuẩn biểu mẫu UNETI. Xây dựng bằng **FastAPI**, **PostgreSQL 17 + pgvector** và mô hình **BKAI Vietnamese Bi-Encoder** (`bkai-foundation-models/vietnamese-bi-encoder`).
 
 ## 3 module lõi
 
@@ -9,7 +9,7 @@ Hệ thống quản lý ngân hàng câu hỏi thi thông minh: phát hiện câ
 | 1. Nhập liệu & kiểm tra trùng (STS) | Nhập từng câu 6 dạng (MCQ đơn / nhiều ý Type K / chùm, Tự luận đơn / nhiều ý / chùm), import `.xlsx`/`.docx` gom khối nguyên tử; quét trùng 2 tầng SHA-256 Hash → Cosine trên pgvector kèm hậu kiểm bẫy, hỗ trợ Real-time Auto-STS chạy ngầm và hiển thị độ tương đồng `%` | Web, API |
 | 2. Tìm kiếm liên quan (STR) | Tra cứu ngữ nghĩa trong học phần đang chọn trên Web (API hỗ trợ lọc theo học phần hoặc toàn bộ); lọc cứng Chương/Loại câu; xếp hạng tinh theo độ tương đồng, Bloom và CLO | Web, API |
 | 3. Sinh đề thi tự động | Chọn câu theo ma trận (Bloom, nhiều chương, CLO, loại câu; hỗ trợ khối nguyên tử cho câu nhiều ý/chùm), tránh trùng ý trong đề, loại trừ N đề gần nhất, đảo nhiều mã đề, xuất Word biểu mẫu UNETI (khung hộp ngữ liệu câu chùm, bảng đáp án trắc nghiệm dàn ngang 2–3 hàng) hoặc gói ZIP | Web, API |
-| Kho lưu trữ *(Tab Web)* | Gồm 2 sub-tab: **Kho câu hỏi** (lọc theo Chương, Bloom, Loại câu, từ khóa/ký hiệu `ILIKE`, phân trang theo đơn vị gốc, Sửa nội dung/metadata tự động re-embed, Xóa mềm an toàn giữ nguyên đề cũ & đồng bộ tức thời sang các tab khác) và **Kho đề thi** (xem lại, **Trộn xem trước** nhiều mã đề `101..120`, xuất Đề/Đáp án/ZIP `1..20` mã, xóa đề, nút 1 chạm **Dùng lại ma trận** sang Module 3) | Web |
+| Kho lưu trữ *(Tab Web)* | Gồm 2 sub-tab: **Kho câu hỏi** (lọc theo Chương, Bloom, Loại câu, từ khóa/ký hiệu `ILIKE`, phân trang theo đơn vị gốc, Sửa nội dung/metadata tự động re-embed, Xóa mềm an toàn giữ nguyên đề cũ & đồng bộ tức thời sang các tab khác) và **Kho đề thi** (xem lại kèm giờ lưu chuẩn VN `dd/mm/yyyy HH:MM`, **Trộn xem trước** nhiều mã đề `101..120`, xuất Đề/Đáp án/ZIP `1..20` mã, xóa đề, nút 1 chạm **Dùng lại ma trận** sang Module 3) | Web |
 
 ## Yêu cầu môi trường
 
@@ -106,20 +106,28 @@ CSDL khởi tạo mới từ [`database/init_db.sql`](database/init_db.sql) đã
 
 File mẫu gồm **94 câu** (69 trắc nghiệm, 25 tự luận) thuộc 7 chương.
 
-## Kiểm thử (Offline)
+## Kiểm thử & Chất lượng
 
-Bộ test dùng Dependency Injection nên không cần bật Docker hay nạp mô hình AI (hiện có **133 passed**):
+Bộ unit test offline dùng Dependency Injection nên không cần bật Docker hay nạp mô hình AI (hiện có **133 passed**):
 
 ```powershell
 .venv\Scripts\python.exe -m pytest tests/ -q
+.venv\Scripts\ruff.exe check .
+.venv\Scripts\mypy.exe --ignore-missing-imports --explicit-package-bases core api
 ```
 
-Chạy đầy đủ kiểm soát chất lượng trước khi commit (`ruff`, `mypy`, `pytest`):
+Hoặc chạy tự động cả 3 bước qua `pre-commit`:
 
 ```bash
 pip install pre-commit
 pre-commit install
 pre-commit run --all-files
+```
+
+**Kiểm thử tích hợp E2E (tùy chọn, cần PostgreSQL Docker đang chạy):** kịch bản [`scripts/smoke_e2e.py`](scripts/smoke_e2e.py) kiểm chứng 9 bước đầu–cuối (nhập 6 dạng câu hỏi, STS, STR, sinh đề, xuất Word/ZIP, CRUD sửa/xóa mềm) trên học phần tạm `ZZSMOKE`, tự dọn sạch và đối chiếu snapshot giữ nguyên 100% dữ liệu hiện có:
+
+```powershell
+.venv\Scripts\python.exe scripts\smoke_e2e.py
 ```
 
 ## Xử lý lỗi thường gặp
