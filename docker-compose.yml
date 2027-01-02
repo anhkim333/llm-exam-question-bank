@@ -1,8 +1,4 @@
 services:
-
-  # ====================================
-  # DATABASE CONTAINER
-  # ====================================
   db:
     image: pgvector/pgvector:pg17
 
@@ -26,10 +22,6 @@ services:
 
     restart: unless-stopped
 
-
-  # ====================================
-  # APPLICATION CONTAINER
-  # ====================================
   app:
     build:
       context: .
@@ -71,10 +63,6 @@ services:
 
     restart: unless-stopped
 
-
-# ====================================
-# PERSISTENT VOLUMES
-# ====================================
 volumes:
   pgdata:
   hf_cache:
