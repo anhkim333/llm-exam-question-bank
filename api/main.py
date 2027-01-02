@@ -1,11 +1,13 @@
 from __future__ import annotations
 
 import logging
+from pathlib import Path
 from collections.abc import Awaitable, Callable
 from contextlib import asynccontextmanager
 
 import psycopg2
 from fastapi import FastAPI, Request, Response
+from fastapi.staticfiles import StaticFiles
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
@@ -97,3 +99,13 @@ def health_check():
 app.include_router(router_m1)
 app.include_router(router_m2)
 app.include_router(router_m3)
+
+
+# Phục vụ giao diện Web trực tiếp bằng FastAPI
+FRONTEND_DIR = Path(__file__).resolve().parent.parent / "frontend"
+
+app.mount(
+    "/",
+    StaticFiles(directory=str(FRONTEND_DIR), html=True),
+    name="frontend",
+)

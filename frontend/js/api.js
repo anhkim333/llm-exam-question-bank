@@ -2,7 +2,10 @@
   'use strict';
 
   const API_BASE = 'http://127.0.0.1:8000';
-  const OPTS = ['A', 'B', 'C', 'D'];
+  const OPTS = ['A', 'B', 'C', 'D'];const API_BASE =
+  window.location.port === '5500'
+    ? `${window.location.protocol}//${window.location.hostname}:8000`
+    : window.location.origin;
   const CLOS = ['CLO1', 'CLO2', 'CLO3', 'CLO4'];
   const state = { courses: [], chapters: [], blooms: [], selectedCourse: '', activeView: 'm1' };
   const listeners = [];
